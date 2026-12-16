@@ -184,11 +184,9 @@ export default function SettingsScreen() {
           <Text style={styles.cardTitle}>Share this trip</Text>
           <Caption>
             Your travel partner installs the app, signs in, then taps Join a trip and enters this
-            code.
+            trip's code. Share code shows it, ready to copy or send.
           </Caption>
-          <View style={styles.codeBox}>
-            <Text style={styles.code}>{activeTrip.join_code}</Text>
-          </View>
+          <View style={{ height: spacing.lg }} />
           <Button
             title="Share code"
             variant="secondary"
@@ -435,16 +433,6 @@ const createStyles = (c: Colors) =>
     tripName: { ...type.body, color: c.text },
     tripMeta: { ...type.caption, color: c.textFaint, marginTop: 1 },
     activeTag: { ...type.caption, color: c.accent, fontWeight: '700' },
-    codeBox: {
-      backgroundColor: c.surfaceRaised,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: c.border,
-      paddingVertical: spacing.lg,
-      alignItems: 'center',
-      marginVertical: spacing.lg,
-    },
-    code: { fontSize: 26, fontWeight: '800', color: c.text, letterSpacing: 4 },
     member: { ...type.body, color: c.text, paddingVertical: 2 },
     switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
     switchLabel: { ...type.body, color: c.text },

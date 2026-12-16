@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { CountryPicker } from '../../src/components/CountryPicker';
 import { DateField } from '../../src/components/DateField';
-import { Button, Card, ChipRow, Field, Screen } from '../../src/components/ui';
+import { Button, Card, ChipRow, Field, Screen, SectionLabel } from '../../src/components/ui';
 import {
   createExpense,
   deleteExpense,
@@ -555,7 +555,7 @@ export default function ExpenseScreen() {
       </Card>
 
       <Card>
-        <Text style={styles.sectionLabel}>Category</Text>
+        <SectionLabel>Category</SectionLabel>
         <ChipRow
           options={CATEGORIES}
           value={category}
@@ -615,7 +615,7 @@ export default function ExpenseScreen() {
           />
         ) : null}
 
-        <Text style={styles.sectionLabel}>Currency</Text>
+        <SectionLabel>Currency</SectionLabel>
         <ChipRow
           options={currencyOptions(countries, currency)}
           value={currency}
@@ -624,7 +624,7 @@ export default function ExpenseScreen() {
       </Card>
 
       <Card>
-        <Text style={styles.sectionLabel}>Cashback</Text>
+        <SectionLabel>Cashback</SectionLabel>
 
         <View style={styles.switchRow}>
           <View style={{ flex: 1 }}>
@@ -663,7 +663,7 @@ export default function ExpenseScreen() {
 
         <View style={{ height: spacing.lg }} />
 
-        <Text style={styles.sectionLabel}>ShopBack</Text>
+        <SectionLabel>ShopBack</SectionLabel>
         <ChipRow options={SHOPBACK_MODES} value={sbMode} onChange={setSbMode} />
         {sbMode !== 'None' ? (
           <>
@@ -694,7 +694,7 @@ export default function ExpenseScreen() {
 
       {members.length > 1 ? (
         <Card>
-          <Text style={styles.sectionLabel}>Paid by</Text>
+          <SectionLabel>Paid by</SectionLabel>
           <View style={styles.payerRow}>
             {members.map((m) => {
               const active = m.user_id === paidBy;
@@ -750,13 +750,6 @@ const createStyles = (c: Colors) =>
     nzdMissing: { ...type.label, color: c.warning },
     rateNote: { ...type.caption, color: c.textFaint, marginTop: spacing.sm },
     cashbackPreview: { ...type.caption, color: c.success, marginTop: spacing.xs },
-    sectionLabel: {
-      ...type.label,
-      color: c.textMuted,
-      marginBottom: spacing.sm,
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
-    },
     switchRow: {
       flexDirection: 'row',
       alignItems: 'center',

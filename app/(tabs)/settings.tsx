@@ -5,7 +5,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { SyncBanner } from '../../src/components/SyncBanner';
-import { Body, Button, Card, Caption, Field, Screen } from '../../src/components/ui';
+import { Body, Button, Card, Caption, Field, Screen, SectionLabel } from '../../src/components/ui';
 import { listMembers } from '../../src/db/repository';
 import type { TripMember } from '../../src/db/types';
 import { buildExport } from '../../src/lib/export';
@@ -195,7 +195,7 @@ export default function SettingsScreen() {
             onPress={() => router.push(`/trip/share?id=${activeTrip.id}`)}
           />
           <View style={{ height: spacing.lg }} />
-          <Text style={styles.subLabel}>Members</Text>
+          <SectionLabel>Members</SectionLabel>
           {members.length === 0 ? (
             <Caption>Just you so far.</Caption>
           ) : (
@@ -423,13 +423,6 @@ const createStyles = (c: Colors) =>
   StyleSheet.create({
     cardTitle: { ...type.heading, color: c.text, marginBottom: spacing.sm },
     rateError: { ...type.caption, color: c.danger, marginTop: spacing.xs },
-    subLabel: {
-      ...type.label,
-      color: c.textMuted,
-      marginBottom: spacing.sm,
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
-    },
     tripRow: {
       flexDirection: 'row',
       alignItems: 'center',

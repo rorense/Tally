@@ -2,7 +2,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Button, Card, ChipRow, EmptyState, ProgressBar } from '../../src/components/ui';
+import { Button, Card, ChipRow, EmptyState, ProgressBar, SectionLabel } from '../../src/components/ui';
 import {
   listCashbackClaims,
   cashbackByCategory,
@@ -145,7 +145,7 @@ export default function CashbackScreen() {
       </View>
 
       <Card>
-        <Text style={styles.sectionLabel}>Analytics</Text>
+        <SectionLabel>Analytics</SectionLabel>
         <View style={styles.analyticsRow}>
           <Text style={styles.analyticsKey}>Expected (pending + confirmed)</Text>
           <Text style={styles.analyticsVal}>{formatNzd(analytics!.expectedNzd)}</Text>
@@ -175,7 +175,7 @@ export default function CashbackScreen() {
 
         {byCategory.length > 0 ? (
           <View style={{ marginTop: spacing.lg }}>
-            <Text style={styles.sectionLabel}>Confirmed by category</Text>
+            <SectionLabel>Confirmed by category</SectionLabel>
             {byCategory.map((c) => (
               <View key={c.category} style={styles.catRow}>
                 <View style={styles.catHeader}>
@@ -193,7 +193,7 @@ export default function CashbackScreen() {
         ) : null}
       </Card>
 
-      <Text style={styles.sectionLabel}>Claims</Text>
+      <SectionLabel>Claims</SectionLabel>
       <ChipRow
         options={['Pending', 'Confirmed', 'Cancelled', 'All'] as const}
         value={filter}
@@ -317,13 +317,6 @@ const createStyles = (c: Colors) =>
     },
     statValue: { ...type.title, color: c.text },
     statMeta: { ...type.caption, color: c.textFaint, marginTop: 2 },
-    sectionLabel: {
-      ...type.label,
-      color: c.textMuted,
-      marginBottom: spacing.sm,
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
-    },
     analyticsRow: {
       flexDirection: 'row',
       justifyContent: 'space-between',

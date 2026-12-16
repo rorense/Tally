@@ -51,6 +51,12 @@ export function Caption({ children }: { children: ReactNode }) {
   return <Text style={styles.caption}>{children}</Text>;
 }
 
+/** Small uppercase heading over a group of controls; same look as a Field label. */
+export function SectionLabel({ children }: { children: ReactNode }) {
+  const styles = useThemedStyles(createStyles);
+  return <Text style={styles.fieldLabel}>{children}</Text>;
+}
+
 export function Field({
   label,
   hint,

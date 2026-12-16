@@ -5,7 +5,7 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CountryPicker } from '../../src/components/CountryPicker';
 import { DateField } from '../../src/components/DateField';
 import { JoinTripForm } from '../../src/components/JoinTripForm';
-import { Body, Button, Card, Caption, ChipRow, Field, H2, Screen } from '../../src/components/ui';
+import { Body, Button, Card, Caption, ChipRow, Field, H2, Screen, SectionLabel } from '../../src/components/ui';
 import {
   createTrip,
   deleteLeg,
@@ -216,7 +216,7 @@ export default function TripEditScreen() {
           autoCapitalize="words"
         />
 
-        <Text style={styles.sectionLabel}>Is this one country or several?</Text>
+        <SectionLabel>Is this one country or several?</SectionLabel>
         <View style={styles.typeRow}>
           <TypeOption
             title="One country"
@@ -390,13 +390,6 @@ function LegRow({
 
 const createStyles = (c: Colors) =>
   StyleSheet.create({
-    sectionLabel: {
-      ...type.label,
-      color: c.textMuted,
-      marginBottom: spacing.sm,
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
-    },
     typeRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
     typeCard: {
       flex: 1,

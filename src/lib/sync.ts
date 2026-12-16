@@ -227,14 +227,20 @@ async function pushTable(
   // Only rows the server actually confirmed lose their dirty flag. Clearing it
   // on a row that was rejected would mark it clean while the server has never
   // seen it, and nothing would ever send it again.
+  //
+  // One transaction for the lot, as the pull does: a commit per row adds up on
+  // a first push. Every stamp is guarded on `updated_at`, and the server copy
+  // is already written, so a rollback only leaves rows dirty for the next pass.
   let pushed = 0;
-  for (const row of dirtyRows) {
-    const remote = serverRows.get(matchKey(row, naturalKey));
-    if (!remote) continue;
-    const serverUpdatedAt = typeof remote.updated_at === 'string' ? remote.updated_at : null;
-    await stampPushedRow(db, table, row, serverUpdatedAt);
-    pushed += 1;
-  }
+  await db.withTransactionAsync(async () => {
+    for (const row of dirtyRows) {
+      const remote = serverRows.get(matchKey(row, naturalKey));
+      if (!remote) continue;
+      const serverUpdatedAt = typeof remote.updated_at === 'string' ? remote.updated_at : null;
+      await stampPushedRow(db, table, row, serverUpdatedAt);
+      pushed += 1;
+    }
+  });
 
   if (problem) throw new Error(problem);
   return pushed;

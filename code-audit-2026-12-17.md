@@ -5,7 +5,7 @@ Scope: whole repo, commit `471d179` on `main`. Read-only audit; nothing edited, 
 **Status (2026-12-17, after the audit):** the findings below describe the code as it was at `471d179`. Since then:
 
 - #2, #3, #4 done in `924e78b` (batch A). #5 skipped on purpose.
-- #6 done in `7c74825` (batch B). #7 left as a product call.
+- #6 done in `7c74825` (batch B). #7 done in `54af6fa`: the box was dropped from Settings, and the Share screen keeps it.
 - #8 done in `e7448a6` (batch C).
 - #1 done in `3746ff6`, #9 in `d035692` (batch D).
 - #10: no action, as recommended.

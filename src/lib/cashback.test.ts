@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   CASHBACK_CLAIMS_SQL,
   cashbackClaims,
+  cashbackColumns,
   cashbackSourceLabel,
   cashbackValueLabel,
   computeCashbackAmount,
@@ -160,6 +161,103 @@ test('the value label shows a rate for percentages and money for flat offers', (
   assert.equal(cashbackValueLabel('card', 0.8, 'EUR'), '0.8%');
   assert.equal(cashbackValueLabel('percent', 5, 'EUR'), '5%');
   assert.match(cashbackValueLabel('flat', 4.5, 'EUR'), /4\.50/);
+});
+
+// ------------------------------------------- saving reads back as it was meant
+
+const NOW = '2027-03-10T08:00:00.000Z';
+const EARLIER = '2027-03-01T08:00:00.000Z';
+const OFF = { card: null, shopback: null };
+
+test('a new card claim saves confirmed, at the spend times the rate', () => {
+  const cols = cashbackColumns(null, { card: 1, shopback: null }, 120, 0.5, NOW);
+  assert.deepEqual(cashbackClaims(cols), [
+    {
+      source: 'card',
+      type: 'card',
+      value: 1,
+      amount: 1.2,
+      amount_nzd: 0.6,
+      status: 'confirmed',
+      confirmed_at: NOW,
+    },
+  ]);
+});
+
+test('a new ShopBack offer saves pending, with no confirmation time', () => {
+  const cols = cashbackColumns(
+    null,
+    { card: null, shopback: { type: 'flat', value: 5 } },
+    120,
+    0.5,
+    NOW
+  );
+  assert.deepEqual(cashbackClaims(cols), [
+    {
+      source: 'shopback',
+      type: 'flat',
+      value: 5,
+      amount: 5,
+      amount_nzd: 2.5,
+      status: 'pending',
+      confirmed_at: null,
+    },
+  ]);
+});
+
+test('re-saving keeps each claim’s status and when it was confirmed', () => {
+  const before = cashbackColumns(
+    null,
+    { card: 1, shopback: { type: 'percent', value: 5 } },
+    100,
+    1,
+    EARLIER
+  );
+  const confirmed = { ...before, shopback_status: 'confirmed' as const, shopback_confirmed_at: EARLIER };
+  // Correcting the offer from 5% to a flat 4 is still the same offer.
+  const after = cashbackColumns(
+    confirmed,
+    { card: 1, shopback: { type: 'flat', value: 4 } },
+    100,
+    1,
+    NOW
+  );
+  assert.equal(after.shopback_status, 'confirmed');
+  assert.equal(after.shopback_confirmed_at, EARLIER);
+  assert.equal(after.shopback_amount_nzd, 4);
+  assert.equal(after.card_confirmed_at, EARLIER);
+});
+
+test('a legacy card claim moves to the card columns and keeps its state', () => {
+  const legacy = row({
+    shopback_type: 'card',
+    shopback_value: 1,
+    shopback_amount: 1,
+    shopback_amount_nzd: 1,
+    shopback_status: 'cancelled',
+  });
+  const cols = cashbackColumns(legacy, { card: 1, shopback: null }, 100, 1, NOW);
+  assert.equal(cols.shopback_type, null);
+  assert.equal(cols.shopback_amount_nzd, null);
+  assert.equal(cols.card_status, 'cancelled');
+  assert.equal(cols.card_confirmed_at, null);
+  assert.deepEqual(
+    cashbackClaims(cols).map((c) => `${c.source} ${c.status}`),
+    ['card cancelled']
+  );
+});
+
+test('switching both off clears every cashback column', () => {
+  const before = cashbackColumns(
+    null,
+    { card: 1, shopback: { type: 'percent', value: 5 } },
+    100,
+    1,
+    NOW
+  );
+  const cols = cashbackColumns(before, OFF, 100, 1, NOW);
+  assert.deepEqual(cols, row());
+  assert.deepEqual(cashbackClaims(cols), []);
 });
 
 // ------------------------------------------------- SQL and JS agree row for row

@@ -27,9 +27,9 @@ import { convertToNzd, formatMoney, formatNzd, fxFeeNzd, parseAmount } from '../
 import { isRateStale, rateAgeLabel } from '../../src/lib/fx';
 import {
   cashbackClaims,
+  cashbackColumns,
   computeCashbackAmount,
   computeCashbackNzd,
-  initialCashbackStatus,
 } from '../../src/lib/cashback';
 import { useApp } from '../../src/hooks/useApp';
 import { useAuth } from '../../src/hooks/useAuth';
@@ -47,7 +47,7 @@ type ShopbackMode = 'None' | 'Flat' | '%';
 
 const SHOPBACK_MODES = ['None', 'Flat', '%'] as const;
 
-function shopbackType(m: ShopbackMode): CashbackType | null {
+function shopbackType(m: ShopbackMode): Exclude<CashbackType, 'card'> | null {
   if (m === 'Flat') return 'flat';
   if (m === '%') return 'percent';
   return null;
@@ -339,45 +339,6 @@ export default function ExpenseScreen() {
     }
     const savedFeePct = feeOn ? parsedFeeValue! : null;
 
-    // Read the old claims through the helper, so an expense whose card claim is
-    // still in the shopback_* columns keeps its confirmed/cancelled state when
-    // this save moves it across to the card_* ones.
-    const oldClaims = existing ? cashbackClaims(existing) : [];
-    const oldCard = oldClaims.find((c) => c.source === 'card');
-    const oldShopback = oldClaims.find((c) => c.source === 'shopback');
-
-    type CashbackFields = Pick<
-      Expense,
-      | 'shopback_type'
-      | 'shopback_value'
-      | 'shopback_amount'
-      | 'shopback_amount_nzd'
-      | 'shopback_status'
-      | 'shopback_confirmed_at'
-      | 'card_value'
-      | 'card_amount'
-      | 'card_amount_nzd'
-      | 'card_status'
-      | 'card_confirmed_at'
-    >;
-
-    // Anything left off is written back as null, which is what clears a claim
-    // that has been switched off — including a legacy card claim in the
-    // shopback_* columns, now that it is being rewritten into its own.
-    const cashbackFields: CashbackFields = {
-      shopback_type: null,
-      shopback_value: null,
-      shopback_amount: null,
-      shopback_amount_nzd: null,
-      shopback_status: null,
-      shopback_confirmed_at: null,
-      card_value: null,
-      card_amount: null,
-      card_amount_nzd: null,
-      card_status: null,
-      card_confirmed_at: null,
-    };
-
     if (cardOn) {
       if (parsedCardValue === null || parsedCardValue <= 0) {
         return Alert.alert('Card cashback', 'Enter the card’s cashback percentage.');
@@ -385,14 +346,6 @@ export default function ExpenseScreen() {
       if (overHundred('card', parsedCardValue)) {
         return Alert.alert('Card cashback', 'Percentage must be 100 or less.');
       }
-      const amountLocal = computeCashbackAmount(parsedAmount, 'card', parsedCardValue);
-      const status = oldCard?.status ?? initialCashbackStatus('card');
-      cashbackFields.card_value = parsedCardValue;
-      cashbackFields.card_amount = amountLocal;
-      cashbackFields.card_amount_nzd = computeCashbackNzd(amountLocal, effectiveRate);
-      cashbackFields.card_status = status;
-      cashbackFields.card_confirmed_at =
-        status === 'confirmed' ? (oldCard?.confirmed_at ?? nowIso()) : null;
     }
 
     if (sbType) {
@@ -407,18 +360,18 @@ export default function ExpenseScreen() {
       if (overHundred(sbType, parsedSbValue)) {
         return Alert.alert('ShopBack cashback', 'Percentage must be 100 or less.');
       }
-      const amountLocal = computeCashbackAmount(parsedAmount, sbType, parsedSbValue);
-      // Correcting a flat offer to a percentage is still the same offer, so the
-      // status rides along rather than dropping back to pending.
-      const status = oldShopback?.status ?? initialCashbackStatus('shopback');
-      cashbackFields.shopback_type = sbType;
-      cashbackFields.shopback_value = parsedSbValue;
-      cashbackFields.shopback_amount = amountLocal;
-      cashbackFields.shopback_amount_nzd = computeCashbackNzd(amountLocal, effectiveRate);
-      cashbackFields.shopback_status = status;
-      cashbackFields.shopback_confirmed_at =
-        status === 'confirmed' ? (oldShopback?.confirmed_at ?? nowIso()) : null;
     }
+
+    const cashbackFields = cashbackColumns(
+      existing,
+      {
+        card: cardOn ? parsedCardValue : null,
+        shopback: sbType && parsedSbValue !== null ? { type: sbType, value: parsedSbValue } : null,
+      },
+      parsedAmount,
+      effectiveRate,
+      nowIso()
+    );
 
     // Reopening an expense and saving without changing the amount, the currency
     // or the fee must not rewrite history. That covers rows logged before the

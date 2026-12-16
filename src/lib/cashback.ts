@@ -122,6 +122,76 @@ export function netExpenseNzd(expense: CashbackRow & Pick<Expense, 'amount_nzd'>
   return round2(expense.amount_nzd - confirmedCashbackNzd(expense));
 }
 
+/** What the expense form has switched on, already checked as positive and in range. */
+export interface CashbackChoice {
+  /** Card cashback percentage, or null when the card switch is off. */
+  card: number | null;
+  shopback: { type: Exclude<CashbackType, 'card'>; value: number } | null;
+}
+
+/**
+ * The cashback columns to save for one expense: the inverse of `cashbackClaims`.
+ *
+ * Every column is written, and a claim that is switched off comes back null.
+ * That is also what moves a legacy card claim out of the `shopback_*` columns
+ * into its own. Each claim keeps the status and confirmation time it had, read
+ * through `cashbackClaims` so a legacy claim's state survives the move; a new
+ * one starts at `initialCashbackStatus`, confirmed at `now` if it starts
+ * confirmed.
+ */
+export function cashbackColumns(
+  previous: CashbackRow | null,
+  choice: CashbackChoice,
+  expenseAmount: number,
+  rateToNzd: number,
+  now: string
+): CashbackRow {
+  const old = previous ? cashbackClaims(previous) : [];
+  const oldCard = old.find((c) => c.source === 'card');
+  const oldShopback = old.find((c) => c.source === 'shopback');
+
+  const out: CashbackRow = {
+    shopback_type: null,
+    shopback_value: null,
+    shopback_amount: null,
+    shopback_amount_nzd: null,
+    shopback_status: null,
+    shopback_confirmed_at: null,
+    card_value: null,
+    card_amount: null,
+    card_amount_nzd: null,
+    card_status: null,
+    card_confirmed_at: null,
+  };
+
+  if (choice.card !== null) {
+    const amount = computeCashbackAmount(expenseAmount, 'card', choice.card);
+    const status = oldCard?.status ?? initialCashbackStatus('card');
+    out.card_value = choice.card;
+    out.card_amount = amount;
+    out.card_amount_nzd = computeCashbackNzd(amount, rateToNzd);
+    out.card_status = status;
+    out.card_confirmed_at = status === 'confirmed' ? (oldCard?.confirmed_at ?? now) : null;
+  }
+
+  if (choice.shopback) {
+    const { type, value } = choice.shopback;
+    const amount = computeCashbackAmount(expenseAmount, type, value);
+    // Correcting a flat offer to a percentage is still the same offer, so the
+    // status rides along rather than dropping back to pending.
+    const status = oldShopback?.status ?? initialCashbackStatus('shopback');
+    out.shopback_type = type;
+    out.shopback_value = value;
+    out.shopback_amount = amount;
+    out.shopback_amount_nzd = computeCashbackNzd(amount, rateToNzd);
+    out.shopback_status = status;
+    out.shopback_confirmed_at =
+      status === 'confirmed' ? (oldShopback?.confirmed_at ?? now) : null;
+  }
+
+  return out;
+}
+
 // ------------------------------------------------------------ the same, in SQL
 //
 // The aggregates cannot call `cashbackClaims`, so its rules are spelled a second

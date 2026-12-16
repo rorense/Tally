@@ -10,7 +10,7 @@ Scope: whole repo, commit `471d179` on `main`. Read-only audit; nothing edited, 
 - #1 done in `3746ff6`, #9 in `d035692` (batch D).
 - #10: no action, as recommended.
 
-None of these has been checked on a phone or shipped by EAS update yet. The checks in section 4 still apply.
+All of these shipped to both phones in EAS update group `8a0bddcb` (branch `trip`, built from `091a819`). None has been checked on a phone yet; the checks in section 4 still apply.
 
 ## 1. Summary
 
@@ -56,7 +56,8 @@ Sorted by the requested priority order: safe dead code, duplicates, redundant qu
 - **Batch A: unneeded exports (#2, #3, #4, optionally #5).** Pure keyword removals. Test: `npm run typecheck`, `npm test`.
 - **Batch B: `SectionLabel` (#6), optionally #7.** Test: `npm run typecheck`; open Cashback, Expense, Trip edit and Settings in light and dark and check the labels look unchanged.
 - **Batch C: push stamping transaction (#8).** Test: `npm test`; on a dev build, log 5+ expenses offline, reconnect, confirm the pending count goes to 0 and the partner phone receives them.
-- **Batch D: cashback rules (#1, then #9).** First the Supabase count query. Then one commit for the SQL/JS change plus parity test; a second for moving the field mapping. Test: `npm test`; compare Home total, Expenses tab total and exported workbook total on the live trip data (export on both phones). Ship via EAS update on the **production** channel only.
+- **Batch D: cashback rules (#1, then #9).** First the Supabase count query. Then one commit for the SQL/JS change plus parity test; a second for moving the field mapping. Test: `npm test`; compare Home total, Expenses tab total and exported workbook total on the live trip data (export on both phones). Ship via EAS update on branch `trip` with `--environment production` (see RELEASING.md), never the `production` channel.
+- **Settings share card (#7).** Test: in Settings, the "Share this trip" card shows the caption, no code box, and a gap above the Share code button. The button opens the Share screen, which shows the code; Copy code and Share code both work.
 
 ## 5. Not flagged (looks dead, is live)
 

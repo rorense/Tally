@@ -18,7 +18,7 @@ import type {
   TripType,
 } from './types';
 
-export function newId(): string {
+function newId(): string {
   return Crypto.randomUUID();
 }
 
@@ -26,7 +26,7 @@ export function newId(): string {
  * Trip join codes are typed in by hand, so the alphabet omits characters that
  * are easy to confuse (0/O, 1/I).
  */
-export function generateJoinCode(): string {
+function generateJoinCode(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let out = '';
   const bytes = Crypto.getRandomBytes(8);

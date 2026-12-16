@@ -53,7 +53,7 @@ const category: Record<CategoryName, string> = {
   Material: '#4BC5D9',
 };
 
-export const darkColors: Colors = {
+const darkColors: Colors = {
   bg: '#0B0E14',
   surface: '#141924',
   surfaceRaised: '#1C2230',
@@ -78,7 +78,7 @@ export const darkColors: Colors = {
  * past their dark-scheme values, because a tint that reads as vivid on near
  * black drops to roughly 3:1 against white and stops being legible as text.
  */
-export const lightColors: Colors = {
+const lightColors: Colors = {
   bg: '#F4F6FA',
   surface: '#FFFFFF',
   surfaceRaised: '#EEF2F8',

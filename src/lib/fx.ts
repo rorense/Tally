@@ -51,7 +51,7 @@ async function fetchJson(url: string): Promise<any> {
  * the app records why a refresh failed, and "it just doesn't update" is not a
  * fault anyone can act on from the other side of the world.
  */
-export async function fetchRates(): Promise<Record<string, number>> {
+async function fetchRates(): Promise<Record<string, number>> {
   const results: Record<string, number> = {};
   const failures: string[] = [];
   let sawAny = false;

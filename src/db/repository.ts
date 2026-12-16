@@ -1,7 +1,13 @@
 import * as Crypto from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { nowIso } from '../lib/dates';
-import { cashbackClaims, type CashbackClaim } from '../lib/cashback';
+import {
+  CASHBACK_CLAIMS_SQL,
+  cashbackClaims,
+  HAS_ANY_CLAIM_SQL,
+  NET_NZD_SQL,
+  type CashbackClaim,
+} from '../lib/cashback';
 import { round2 } from '../lib/money';
 import { IS_PRETRIP_SQL } from '../lib/pretrip';
 import type {
@@ -548,22 +554,6 @@ export interface CashbackClaimRow extends CashbackClaim {
 }
 
 /**
- * Which columns hold a claim, and what status an absent one defaults to.
- *
- * Every aggregate below encodes the same rules, and `cashbackClaims` in
- * lib/cashback.ts is the JS mirror of them. Spelling them once is what keeps
- * the Cashback tab's totals and its list from drifting apart — the comments
- * used to promise that, and a comment is not a compiler.
- */
-const HAS_SHOPBACK_CLAIM = `shopback_type IS NOT NULL`;
-const HAS_CARD_CLAIM = `card_value IS NOT NULL OR card_amount_nzd IS NOT NULL`;
-const HAS_ANY_CLAIM = `(${HAS_SHOPBACK_CLAIM} OR ${HAS_CARD_CLAIM})`;
-
-/** ShopBack offers wait to be verified; card cashback posts on its own. */
-const SHOPBACK_STATUS = `COALESCE(shopback_status, 'pending')`;
-const CARD_STATUS = `COALESCE(card_status, 'confirmed')`;
-
-/**
  * Every cashback claim on a trip, one row per claim rather than per expense —
  * a purchase that went through ShopBack and was paid on the card is two claims
  * with their own statuses, and each is confirmed or cancelled on its own.
@@ -575,7 +565,7 @@ export async function listCashbackClaims(
   const rows = await db.getAllAsync<Expense>(
     `SELECT * FROM expenses
      WHERE trip_id = ? AND deleted_at IS NULL
-       AND ${HAS_ANY_CLAIM}
+       AND ${HAS_ANY_CLAIM_SQL}
      ORDER BY local_date DESC, spent_at DESC`,
     tripId
   );
@@ -604,25 +594,15 @@ export async function cashbackSummary(
   tripId: string
 ): Promise<CashbackSummary> {
   // One row per claim, not per expense, so a purchase claiming both schemes is
-  // counted twice on purpose. COALESCE mirrors the defaults `cashbackClaims`
-  // applies, so the tab's totals and its list cannot drift apart.
+  // counted twice on purpose. The claims are the same ones `listCashbackClaims`
+  // shows, so the tab's totals and its list cannot drift apart.
   const rows = await db.getAllAsync<{
     status: string;
     total: number;
     count: number;
   }>(
-    `SELECT status, SUM(nzd) AS total, COUNT(*) AS count FROM (
-       SELECT ${SHOPBACK_STATUS} AS status,
-              COALESCE(shopback_amount_nzd, 0) AS nzd
-       FROM expenses
-       WHERE trip_id = ? AND deleted_at IS NULL AND ${HAS_SHOPBACK_CLAIM}
-       UNION ALL
-       SELECT ${CARD_STATUS} AS status,
-              COALESCE(card_amount_nzd, 0) AS nzd
-       FROM expenses
-       WHERE trip_id = ? AND deleted_at IS NULL
-         AND (${HAS_CARD_CLAIM})
-     ) AS claims
+    `SELECT status, SUM(nzd) AS total, COUNT(*) AS count
+     FROM (${CASHBACK_CLAIMS_SQL}) AS claims
      GROUP BY status`,
     tripId,
     tripId
@@ -652,31 +632,15 @@ export async function cashbackSummary(
   return summary;
 }
 
-/**
- * Confirmed cashback per category.
- *
- * Still SQL rather than a JS fold over `listCashbackClaims`, and deliberately
- * so: for a legacy card claim left in the shopback_* columns with no status,
- * this reads 'pending' where `cashbackClaims` reads 'confirmed'. Deriving it
- * in JS would make this panel disagree with the summary tiles above it, which
- * are still SQL. The two spellings get unified together or not at all.
- */
+/** Confirmed cashback per category, from the same claims as the summary tiles. */
 export async function cashbackByCategory(
   db: SQLiteDatabase,
   tripId: string
 ): Promise<{ category: Category; total: number }[]> {
   return db.getAllAsync(
-    `SELECT category, SUM(nzd) AS total FROM (
-       SELECT category, COALESCE(shopback_amount_nzd, 0) AS nzd FROM expenses
-       WHERE trip_id = ? AND deleted_at IS NULL
-         AND ${HAS_SHOPBACK_CLAIM}
-         AND ${SHOPBACK_STATUS} = 'confirmed'
-       UNION ALL
-       SELECT category, COALESCE(card_amount_nzd, 0) AS nzd FROM expenses
-       WHERE trip_id = ? AND deleted_at IS NULL
-         AND (${HAS_CARD_CLAIM})
-         AND ${CARD_STATUS} = 'confirmed'
-     ) AS claims
+    `SELECT category, SUM(nzd) AS total
+     FROM (${CASHBACK_CLAIMS_SQL}) AS claims
+     WHERE status = 'confirmed'
      GROUP BY category ORDER BY total DESC`,
     tripId,
     tripId
@@ -695,27 +659,9 @@ export async function deleteExpense(db: SQLiteDatabase, id: string) {
 
 // ---------------------------------------------------------------- aggregates
 
-/**
- * Confirmed Cashback reduces effective spend; pending/cancelled do not. Both
- * schemes come off, since a purchase can claim from each. The COALESCE on the
- * status columns matches the defaults `cashbackClaims` applies, so these totals
- * agree with the per-claim ones on the Cashback tab.
- */
-const NET_NZD = `amount_nzd
-  - CASE
-      WHEN ${SHOPBACK_STATUS} = 'confirmed'
-        THEN COALESCE(shopback_amount_nzd, 0)
-      ELSE 0
-    END
-  - CASE
-      WHEN ${CARD_STATUS} = 'confirmed'
-        THEN COALESCE(card_amount_nzd, 0)
-      ELSE 0
-    END`;
-
 export async function totalSpentNzd(db: SQLiteDatabase, tripId: string): Promise<number> {
   const row = await db.getFirstAsync<{ total: number | null }>(
-    `SELECT SUM(${NET_NZD}) AS total FROM expenses WHERE trip_id = ? AND deleted_at IS NULL`,
+    `SELECT SUM(${NET_NZD_SQL}) AS total FROM expenses WHERE trip_id = ? AND deleted_at IS NULL`,
     tripId
   );
   return row?.total ?? 0;
@@ -772,7 +718,7 @@ export async function spentByCategory(
   tripId: string
 ): Promise<{ category: Category; total: number }[]> {
   return db.getAllAsync(
-    `SELECT category, SUM(${NET_NZD}) AS total FROM expenses
+    `SELECT category, SUM(${NET_NZD_SQL}) AS total FROM expenses
      WHERE trip_id = ? AND deleted_at IS NULL GROUP BY category ORDER BY total DESC`,
     tripId
   );
@@ -783,7 +729,7 @@ export async function spentByCountry(
   tripId: string
 ): Promise<{ country_code: string; total: number }[]> {
   return db.getAllAsync(
-    `SELECT country_code, SUM(${NET_NZD}) AS total FROM expenses
+    `SELECT country_code, SUM(${NET_NZD_SQL}) AS total FROM expenses
      WHERE trip_id = ? AND deleted_at IS NULL GROUP BY country_code ORDER BY total DESC`,
     tripId
   );
@@ -795,7 +741,7 @@ export async function spentByDay(
   startDate: string
 ): Promise<{ local_date: string; total: number }[]> {
   return db.getAllAsync(
-    `SELECT local_date, SUM(${NET_NZD}) AS total FROM expenses
+    `SELECT local_date, SUM(${NET_NZD_SQL}) AS total FROM expenses
      WHERE trip_id = ? AND deleted_at IS NULL AND NOT ${IS_PRETRIP_SQL}
      GROUP BY local_date ORDER BY local_date`,
     tripId,
@@ -813,7 +759,7 @@ export async function pretripSpentNzd(
   startDate: string
 ): Promise<number> {
   const row = await db.getFirstAsync<{ total: number | null }>(
-    `SELECT SUM(${NET_NZD}) AS total FROM expenses
+    `SELECT SUM(${NET_NZD_SQL}) AS total FROM expenses
      WHERE trip_id = ? AND deleted_at IS NULL AND ${IS_PRETRIP_SQL}`,
     tripId,
     startDate
@@ -833,7 +779,7 @@ export async function spentOnDay(
   startDate: string
 ): Promise<number> {
   const row = await db.getFirstAsync<{ total: number | null }>(
-    `SELECT SUM(${NET_NZD}) AS total FROM expenses
+    `SELECT SUM(${NET_NZD_SQL}) AS total FROM expenses
      WHERE trip_id = ? AND local_date = ? AND deleted_at IS NULL AND NOT ${IS_PRETRIP_SQL}`,
     tripId,
     date,

@@ -46,10 +46,14 @@ Empty output means an update will do.
 ## Shipping an update
 
 ```bash
-eas update --branch trip --message "what changed"
+eas update --branch trip --environment production --message "what changed"
 ```
 
 That reaches every build on the `trip` channel — the Android `trip` build, the iOS `trip` ad-hoc build, and the iOS `trip-testflight` build alike. They share the channel on purpose.
+
+**Always pass `--environment production`** (or `preview`, which holds the same values). The Supabase URL and anon key are EAS environment variables, and `eas update` inlines them into the JS bundle when it publishes. Only the `preview` and `production` environments have them; `development` is empty. Publish against it, or answer the interactive prompt wrongly, and `src/lib/supabase.ts` gets no config, so the app quietly drops to a local-only ledger: no error, sync just stops.
+
+"Publish to production" means exactly the command above: the `production` *environment*, on the `trip` *branch*. There is also a `production` channel, used by the `production` build profile, but no phone builds on it, so an update sent there reaches nobody.
 
 The app checks for updates on launch (`checkAutomatically: "ON_LOAD"`), so testers get it next time they open the app, with a 3 second fallback to the cached version if the network is slow.
 

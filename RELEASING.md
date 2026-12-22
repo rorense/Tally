@@ -130,12 +130,28 @@ Then add testers in App Store Connect (below). The build takes a few minutes to 
 
 ### Swapping a phone from TestFlight to ad-hoc
 
-Same bundle identifier, different signing identity. The install can replace the
-app container rather than merge into it, so treat it as a fresh install and
-assume the local database does not survive.
+Same bundle identifier, different signing identity, so iOS will not install one
+over the other. It stops with **"Tally" is Already Installed** until the old app
+is deleted, and deleting it takes the local database with it.
 
-Do the swap before the trip, while there is nothing on the phone worth losing,
-and rehearse sync again afterwards.
+Do the swap before the trip, in this order:
+
+1. **Sync.** In Tally, open Settings and check the button reads **Sync now** with
+   no "waiting" count. Anything still waiting is lost when the app is deleted. If
+   the TestFlight build has already expired and will not open, get a fresh
+   TestFlight build onto the phone first so it can sync.
+2. **Compare** the trip total with the other phone.
+3. **Note the Settings values** and the signed-in email. Display name, card
+   cashback, conversion fee, wifi-only sync and theme live only on the phone.
+4. **Delete the app**: hold the icon, then Remove App → Delete App. "Remove from
+   Home Screen" leaves it installed.
+5. **Install** from the build page link, opened in Safari. If iOS asks for
+   Developer Mode, turn it on under Settings → Privacy & Security.
+6. **Sign in on wifi** and let it sync. Trips, members, legs, budgets and expenses
+   all come back. Compare the total again, then re-enter the Settings values.
+
+Rehearse sync again afterwards, and do not install from TestFlight on that phone
+again: it puts the 90-day limit back.
 
 ### First iOS build only
 

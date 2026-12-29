@@ -22,8 +22,8 @@ export type CellValue = string | number | RateCell | null | undefined;
 export interface SheetColumn {
   header: string;
   width?: number;
-  /** Numbers render with two decimals; dates as YYYY-MM-DD text. */
-  format?: 'text' | 'number' | 'money' | 'rate';
+  /** `money` shows two decimals and `rate` up to six; anything else is left as is. */
+  format?: 'money' | 'rate';
 }
 
 export interface Sheet {
@@ -147,7 +147,6 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 
-/** Builds a complete .xlsx workbook and returns the raw bytes. */
 export function buildXlsx(sheets: Sheet[]): Uint8Array {
   if (sheets.length === 0) throw new Error('A workbook needs at least one sheet');
 

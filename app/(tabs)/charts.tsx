@@ -79,10 +79,7 @@ export default function ChartsScreen() {
     [byCategory, colors]
   );
 
-  /**
-   * Charts run over every day of the trip so far, not just days with spending.
-   * A gap-free axis is what makes a quiet day visible.
-   */
+  /** Every day of the trip so far, including days with no spending. */
   const dailyData = useMemo(() => {
     if (!activeTrip) return [];
     const today = todayLocal();
@@ -110,18 +107,14 @@ export default function ChartsScreen() {
   const cumulativeData = useMemo(() => {
     if (!activeTrip) return [];
     const budget = activeTrip.total_budget_nzd;
-    // The line starts at pre-trip spend rather than at zero. Flights and hotels
-    // bought before leaving have no day on this axis, but the budget still pays
-    // for them, so leaving them out compared a partial total against the whole
-    // budget: the chart read "on track" while the dashboard, which counts them,
-    // said the budget was already gone.
+    // Starts at pre-trip spend, not zero: it has no day on this axis, but the
+    // budget pays for it and the dashboard counts it.
     let running = pretripTotal;
     return dailyData.map((d, i) => {
       running = round2(running + d.spend);
       return {
         index: i,
         actual: running,
-        // Straight-line budget across the whole trip, not just the days so far.
         pace: budgetPaceNzd(budget, activeTrip.start_date, activeTrip.end_date, i + 1),
       };
     });
@@ -150,8 +143,6 @@ export default function ChartsScreen() {
 
   const maxCountry = Math.max(...byCountry.map((c) => c.total), 1);
 
-  // Longest bar sets the scale, so the smaller side stays readable even when
-  // almost everything was paid one way.
   const maxFeeSide = Math.max(fees.with_fee_nzd, fees.without_fee_nzd, 1);
   // The rate actually paid, which is the per-expense rate only while every
   // charged purchase used the same one.

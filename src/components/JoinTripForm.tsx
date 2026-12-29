@@ -13,10 +13,7 @@ import { Colors, spacing, type } from '../theme/theme';
 import { useThemedStyles } from '../theme/useTheme';
 import { Button, Field } from './ui';
 
-/**
- * Enter a partner's trip code, pull the shared trip down, and make it active.
- * Used from the dedicated join screen and from New trip.
- */
+/** Joins a partner's trip by code, pulls it down and makes it active. */
 export function JoinTripForm({
   initialCode = '',
   onJoined,

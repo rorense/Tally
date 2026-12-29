@@ -1,12 +1,10 @@
 -- Tally - Supabase schema.
 --
--- Run this in the Supabase SQL editor for a new project, and re-run it to
--- upgrade an existing one: every statement here is idempotent, so it is also
--- the migration. Nothing else needs applying on top, and nothing older should
--- be applied afterwards.
+-- Run this whole file in the Supabase SQL editor, for a new project or to upgrade
+-- an existing one: every statement is idempotent.
 --
--- Mirrors the SQLite schema on the device. The only structural difference is
--- that `dirty` is local-only and never leaves the phone.
+-- The synced tables mirror src/db/migrations.ts, minus the local-only `dirty`
+-- column.
 
 -- Security definer helpers live outside the API-exposed schema.
 create schema if not exists private;
@@ -118,8 +116,8 @@ alter table public.expenses add column if not exists card_status text;
 alter table public.expenses add column if not exists card_confirmed_at timestamptz;
 
 -- The card's currency conversion fee for one purchase, as a percentage, or null
--- when none was charged. Already included in amount_nzd; kept so the fee can be
--- shown on its own and so reopening an expense restores the tick.
+-- when none was charged or the row predates fee tracking. Already included in
+-- amount_nzd; kept so the fee can be shown and the tick restored on edit.
 alter table public.expenses add column if not exists fx_fee_pct numeric;
 
 -- Pre-trip bookings were called "preflight" for one release. Rename rather than
@@ -139,9 +137,8 @@ begin
   end if;
 end $$;
 
--- Pulls page through `(updated_at, id)` in that order, so the index carries the
--- tiebreaker too. Without it every page after the first is a sort.
 create index if not exists idx_expenses_trip_updated on public.expenses (trip_id, updated_at);
+-- Pulls filter on `updated_at` and page by `id`, so each idx_*_updated_id carries both.
 create index if not exists idx_expenses_updated_id on public.expenses (updated_at, id);
 create index if not exists idx_legs_trip_updated on public.trip_legs (trip_id, updated_at);
 create index if not exists idx_legs_updated_id on public.trip_legs (updated_at, id);
@@ -302,15 +299,11 @@ grant execute on function public.server_now() to authenticated;
 grant execute on function public.server_now() to anon;
 
 -- Creates or updates a trip as the signed-in user. Used by sync instead of a
--- plain upsert: PostgREST upsert needs both INSERT and UPDATE RLS checks to
--- pass, and UPDATE fails before the membership row exists.
+-- plain upsert: PostgREST upsert needs both INSERT and UPDATE RLS checks to pass,
+-- and UPDATE fails before the membership row exists.
 --
--- The membership row is written here, in the same transaction as the trip.
--- Doing it in a second round trip is what used to leave "orphan" trips on the
--- server whenever that second push failed, and the only way to let the creator
--- reclaim one was an RLS escape hatch that exposed every orphan — join code
--- included — to every account on the project. Writing both together means the
--- state the escape hatch existed for cannot arise.
+-- The membership row is written in the same transaction: with a second round
+-- trip, a failed push would leave a trip that RLS hides from its own creator.
 --
 -- Returns the values the server decided: the trigger-stamped `updated_at`, and
 -- the join code, which is reassigned if the one the phone generated was taken.
@@ -340,13 +333,10 @@ begin
     where trip_id = v_id and deleted_at is null
   ) into v_has_members;
 
-  -- Claiming a memberless trip is still allowed, but only here. A project
-  -- upgraded from the version that pushed membership separately can be holding
-  -- orphans already, and locking them out would strand the traveller's own
-  -- trip with no way back. Reaching one now takes its uuid, which nothing hands
-  -- out any more: the policy that used to list orphans to every account is gone,
-  -- and no new orphan can be created because the insert below is part of this
-  -- same transaction.
+  -- A memberless trip may still be claimed, but only here: projects upgraded from
+  -- the version that pushed membership separately can hold such orphans, and
+  -- refusing would lock travellers out of their own trip. A claim needs the
+  -- trip's uuid, which nothing hands out.
   if v_exists and not private.is_trip_member(v_id) and v_has_members then
     raise exception 'Not a member of this trip';
   end if;
@@ -409,11 +399,9 @@ alter table public.trip_legs enable row level security;
 alter table public.category_budgets enable row level security;
 alter table public.expenses enable row level security;
 
--- Membership is the only key to a trip. There is deliberately no exception for
--- trips that happen to have no members: that clause handed every authenticated
--- account on the project a listing of such trips, join codes included, and let
--- them overwrite the rows too. `upsert_own_trip` now writes the trip and its
--- membership together, so the case it covered no longer exists.
+-- Membership is the only key to a trip. Do not add an exception for trips with no
+-- members: it would show their join codes to every signed-in account and let any
+-- of them overwrite the rows.
 drop policy if exists trips_member_access on public.trips;
 drop policy if exists trips_select on public.trips;
 drop policy if exists trips_update on public.trips;
@@ -439,12 +427,10 @@ create policy members_read on public.trip_members
     user_id = (select auth.uid()) or private.is_trip_member(trip_id)
   );
 
--- Split by command, because INSERT is the one that needs a different rule.
--- A single FOR ALL policy checked only that the row named you, not that you had
--- any right to the trip — so knowing a trip's id was enough to enrol yourself
--- and read every expense on it, straight past the join code. Creating a
--- membership now requires already having one, which `join_trip_with_code` and
--- `upsert_own_trip` are the two supported ways to get.
+-- INSERT needs its own rule: checking only that the row names you would let
+-- anyone who knows a trip's id enrol themselves and skip the join code. The first
+-- membership comes only from join_trip_with_code or upsert_own_trip, which bypass
+-- RLS.
 drop policy if exists members_write_self on public.trip_members;
 drop policy if exists members_insert_self on public.trip_members;
 drop policy if exists members_update_self on public.trip_members;

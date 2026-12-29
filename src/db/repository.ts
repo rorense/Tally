@@ -173,10 +173,7 @@ export async function listLegs(db: SQLiteDatabase, tripId: string): Promise<Trip
   );
 }
 
-/**
- * The leg whose date range contains `date`. This is what lets the add-expense
- * screen pre-fill country and currency without asking.
- */
+/** The leg whose date range contains `date`; the earlier one when two legs share a border day. */
 export async function findLegForDate(
   db: SQLiteDatabase,
   tripId: string,
@@ -371,12 +368,9 @@ export async function listExpenses(
 }
 
 /**
- * Every country this trip has spending in, ignoring any active filter.
- *
- * Deriving the filter's own options from the filtered list is a trap: choosing
- * a country narrows the list to that one country, the row of chips collapses to
- * a single entry, and the "All" chip that would clear the filter disappears
- * with it.
+ * Every country this trip has spending in, ignoring any active filter. Filter
+ * chips built from the filtered list would collapse to the chosen country and
+ * lose the "All" chip that clears it.
  */
 export async function listUsedCountryCodes(
   db: SQLiteDatabase,
@@ -397,13 +391,7 @@ export async function getExpense(db: SQLiteDatabase, id: string): Promise<Expens
   );
 }
 
-/**
- * The newest expenses on a trip, for the dashboard's Recent card.
- *
- * Separate from `listExpenses` because that one has no LIMIT: the dashboard
- * used to read every expense on the trip and then keep six of them, which on a
- * six-month trip is the whole ledger deserialised on every focus of the tab.
- */
+/** Newest expenses only: `listExpenses` has no LIMIT and loads the whole ledger. */
 export async function listRecentExpenses(
   db: SQLiteDatabase,
   tripId: string,
@@ -418,8 +406,9 @@ export async function listRecentExpenses(
 }
 
 /**
- * The newest trip-day expense, whose country the next entry starts from. Pretrip
- * rows are skipped: they are always filed under New Zealand.
+ * The latest-dated trip-day expense, which the add form copies its country,
+ * currency and leg from. Pretrip rows are skipped: they are always filed under
+ * New Zealand.
  */
 export async function getLatestExpense(
   db: SQLiteDatabase,
@@ -608,9 +597,7 @@ export async function cashbackSummary(
   db: SQLiteDatabase,
   tripId: string
 ): Promise<CashbackSummary> {
-  // One row per claim, not per expense, so a purchase claiming both schemes is
-  // counted twice on purpose. The claims are the same ones `listCashbackClaims`
-  // shows, so the tab's totals and its list cannot drift apart.
+  // One row per claim: a purchase claiming both schemes counts twice on purpose.
   const rows = await db.getAllAsync<{
     status: string;
     total: number;
@@ -692,16 +679,12 @@ export interface ConversionFeeSummary {
 }
 
 /**
- * The trip's conversion fees, and the split of spend that was charged one.
+ * The trip's conversion fees, and gross spend split by whether one was recorded.
  *
- * Rounded per row and then summed, the same shape `fxFeeNzd` uses, so this
- * agrees to the cent with the column in the export.
- *
- * Only rows that recorded a fee count toward `fees_nzd`. One logged before the
- * fee was tracked has it inside `amount_nzd` with nothing to say so, and
- * reading the gap from the mid-market rate as a fee would be a guess dressed
- * up as a figure. Those rows land in `without_fee_nzd`, which is why that side
- * is labelled as spend with no fee *recorded* rather than no fee charged.
+ * Rows logged before fees were tracked hold theirs inside `amount_nzd` with no
+ * `fx_fee_pct`. They land in `without_fee_nzd`: reading the gap from the
+ * mid-market rate as a fee would be a guess. Rounded per row like `fxFeeNzd`,
+ * though SQL and JS can land a cent apart on an exact half-cent.
  */
 export async function conversionFeeSummary(
   db: SQLiteDatabase,
@@ -785,8 +768,7 @@ export async function pretripSpentNzd(
 
 /**
  * Spend on one calendar day of the trip. Takes the start date because a day
- * before it is pretrip, not a trip day with nothing in it — the same rule the
- * charts and the export apply, rather than the bare flag this used to test.
+ * before it is pretrip, not a trip day with nothing in it.
  */
 export async function spentOnDay(
   db: SQLiteDatabase,

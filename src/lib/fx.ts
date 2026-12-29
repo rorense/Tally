@@ -2,9 +2,8 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import { listFxRates, saveFxRates } from '../db/repository';
 import type { FxRate } from '../db/types';
 
-// The old api.frankfurter.app host now answers 301 and redirects here. Following
-// it works, but a redirect is one more thing to fail on a bad hotel connection,
-// so the current host is used directly.
+// Not api.frankfurter.app: it redirects here, one more request to fail on bad
+// wifi.
 const FRANKFURTER = 'https://api.frankfurter.dev/v1/latest?base=NZD';
 const ER_API = 'https://open.er-api.com/v6/latest/NZD';
 const TIMEOUT_MS = 12_000;
@@ -43,13 +42,9 @@ async function fetchJson(url: string): Promise<any> {
 }
 
 /**
- * Frankfurter (ECB) is the primary source but only publishes ~30 currencies, so
- * open.er-api.com fills in the rest. Their results are merged rather than one
- * replacing the other, with ECB winning where both have a value.
- *
- * When neither responds the thrown message names both reasons. Nothing else in
- * the app records why a refresh failed, and "it just doesn't update" is not a
- * fault anyone can act on from the other side of the world.
+ * Merges both sources. ECB (Frankfurter) wins where it has a value but publishes
+ * only ~30 currencies, so er-api fills in the rest. If both fail the error names
+ * both reasons, since nothing else records why.
  */
 async function fetchRates(): Promise<Record<string, number>> {
   const results: Record<string, number> = {};
@@ -108,10 +103,7 @@ export async function loadRateMap(db: SQLiteDatabase): Promise<Map<string, FxRat
   return new Map(rows.map((r) => [r.currency, r]));
 }
 
-/**
- * How stale a cached rate is, phrased for the UI. ECB publishes on weekdays
- * only, so a couple of days old over a weekend is normal rather than a fault.
- */
+/** Time since this phone last fetched the rate, phrased for the UI. */
 export function rateAgeLabel(fetchedAt: string | null | undefined): string | null {
   if (!fetchedAt) return null;
   const then = new Date(fetchedAt).getTime();

@@ -10,11 +10,7 @@ export function isThemePreference(value: string): value is ThemePreference {
   return (THEME_PREFERENCES as readonly string[]).includes(value);
 }
 
-/**
- * React Native reports `null` before the OS setting resolves and
- * `'unspecified'` on platforms that have none, so anything other than an
- * explicit 'light' falls back to the app's own default of dark.
- */
+/** Only an explicit 'light' counts; null and 'unspecified' fall back to dark, the app default. */
 export function resolveSystemScheme(value: ColorSchemeName): ColorScheme {
   return value === 'light' ? 'light' : 'dark';
 }
@@ -47,11 +43,7 @@ export function useTheme(): ThemeContextValue {
   return ctx;
 }
 
-/**
- * Built stylesheets, keyed by factory then scheme. `StyleSheet.create` is not
- * free, and without this every mount of every screen would rebuild its sheet.
- * The WeakMap lets a factory be collected if its module ever is.
- */
+/** Built stylesheets by factory, then scheme, so each mount does not rebuild its sheet. */
 const sheets = new WeakMap<object, Partial<Record<ColorScheme, unknown>>>();
 
 /**

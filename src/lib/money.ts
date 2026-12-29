@@ -49,13 +49,9 @@ export function formatNzdCompact(amount: number): string {
 }
 
 /**
- * Converts a foreign amount to NZD.
- *
- * `rateToNzd` is how many NZD one unit of the foreign currency buys.
- * `feePct` is the card's currency conversion fee, added on top because ECB
- * mid-market rates are not what a bank actually charges; cards typically add
- * 1-3% on a foreign transaction. It is per-purchase rather than global: cash,
- * NZD spend, and a fee-free card all convert at the mid-market rate.
+ * `rateToNzd` is NZD per one unit of the foreign currency. `feePct` is the card's
+ * conversion fee for this purchase, added to the mid-market rate; cash, NZD spend
+ * and fee-free cards pass 0.
  */
 export function convertToNzd(amount: number, rateToNzd: number, feePct = 0): number {
   const converted = amount * rateToNzd;
@@ -63,13 +59,9 @@ export function convertToNzd(amount: number, rateToNzd: number, feePct = 0): num
 }
 
 /**
- * The fee portion of a stored NZD total.
- *
- * Taken as the difference from the mid-market value rather than by multiplying
- * the percentage a second time, so the fee and the pre-fee amount always add
- * back to the `amount_nzd` on the row. Two independent roundings could leave
- * them a cent apart, which in a ledger reads as an error rather than as
- * rounding.
+ * The fee portion of a stored NZD total. Taken as the difference from the
+ * mid-market value so fee and pre-fee amount always add back to `amount_nzd`;
+ * rounding the percentage separately could leave them a cent apart.
  */
 export function fxFeeNzd(amountNzd: number, amount: number, rateToNzd: number): number {
   return round2(amountNzd - amount * rateToNzd);
@@ -80,14 +72,9 @@ export function round2(n: number): number {
 }
 
 /**
- * True when the digits before `index` could be the leading group of a
- * thousands-separated number.
- *
- * `1.234` is one thousand two hundred and thirty-four, but `0.005` is five
- * thousandths: no notation writes a leading thousands group as `0`, or as
- * nothing at all. Without this check the three-trailing-digits rule read
- * `0.005` as `0005` and returned 5 — a thousandfold overstatement, and only on
- * the amounts small enough that nobody would think to check.
+ * True when the digits before `index` could be a leading thousands group. `1.234`
+ * is 1234, but no notation writes that group as `0` or as nothing, so `0.005`
+ * stays a decimal instead of becoming 5.
  */
 function looksLikeThousandsGroup(cleaned: string, index: number): boolean {
   const head = cleaned.slice(0, index).replace('-', '');

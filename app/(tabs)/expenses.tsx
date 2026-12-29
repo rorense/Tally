@@ -38,8 +38,6 @@ export default function ExpensesScreen() {
   const { colors } = useTheme();
 
   const [expenses, setExpenses] = useState<Expense[]>([]);
-  // Only offer country filters for places that actually have expenses — read
-  // from the whole trip, not from the currently filtered list.
   const [usedCountries, setUsedCountries] = useState<string[]>([]);
   const [category, setCategory] = useState<Category | null>(null);
   const [countryCode, setCountryCode] = useState<string | null>(null);
@@ -63,8 +61,6 @@ export default function ExpensesScreen() {
     }, [load, revision])
   );
 
-  // Empty while no trip is active, which is also when the screen renders its
-  // empty state instead of a list.
   const tripStart = activeTrip?.start_date ?? '';
 
   const sections = useMemo(() => {
@@ -186,9 +182,7 @@ export default function ExpensesScreen() {
                 </Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
-                {/* What the purchase cost, before any cashback, so the figure
-                    matches the receipt. The rebate gets its own line below
-                    rather than being netted off silently. */}
+                {/* Before cashback, so the figure matches the receipt. */}
                 <Text style={styles.nzd}>{formatNzd(item.amount_nzd)}</Text>
                 {confirmedNzd > 0 ? (
                   <Text style={[styles.cashback, { color: colors.success }]}>

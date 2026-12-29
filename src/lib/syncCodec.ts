@@ -2,8 +2,8 @@
 const LOCAL_ONLY_COLUMNS = new Set(['dirty']);
 
 /**
- * SQLite stores missing optional FKs / timestamps as `''`. Only these may become
- * SQL null — NOT NULL text columns like `display_name` and `description` keep ''.
+ * Nullable columns where a stray empty string is sent as null. NOT NULL text
+ * columns like `display_name` keep it.
  */
 const EMPTY_STRING_AS_NULL = new Set(['leg_id', 'paid_by', 'deleted_at']);
 
@@ -22,16 +22,10 @@ const INSTANT_COLUMNS = new Set([
 ]);
 
 /**
- * One spelling for one instant.
- *
- * Postgres renders `...12.123456+00:00` where `toISOString()` renders
- * `...12.123Z`, and rows arrive from both. Storing whatever each side happened
- * to send leaves SQLite holding two formats in one column, which matters
- * because the conflict check in `pullTable` is a SQL string comparison: `+`
- * sorts below every digit and `Z` above them, so the same instant can compare
- * either way depending on who wrote it. Normalising on the way in makes every
- * stored timestamp a fixed-width UTC string, where lexical order and
- * chronological order are the same thing.
+ * One spelling per instant. Postgres renders `...12.123456+00:00` and
+ * `toISOString()` renders `...12.123Z`, and the conflict check in
+ * `applyRemoteRows` compares strings, where `+` and `Z` sort either side of the
+ * digits. In fixed-width UTC, string order is time order.
  */
 export function canonicalInstant(value: string): string {
   const t = Date.parse(value);
@@ -39,7 +33,7 @@ export function canonicalInstant(value: string): string {
 }
 
 /** Strips columns that only exist on the device. */
-export function stripLocalColumns(row: Record<string, unknown>) {
+function stripLocalColumns(row: Record<string, unknown>) {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(row)) {
     if (!LOCAL_ONLY_COLUMNS.has(k)) out[k] = v;
@@ -47,10 +41,6 @@ export function stripLocalColumns(row: Record<string, unknown>) {
   return out;
 }
 
-/**
- * Prepares a local row for PostgREST. Empty strings on nullable columns become
- * null; everything else is left alone so NOT NULL defaults stay valid.
- */
 export function normaliseForPostgres(row: Record<string, unknown>) {
   const out = stripLocalColumns(row);
   for (const [k, v] of Object.entries(out)) {
@@ -59,13 +49,7 @@ export function normaliseForPostgres(row: Record<string, unknown>) {
   return out;
 }
 
-/**
- * True when `a` happened after `b`.
- *
- * Used where the two spellings can still meet — comparing a freshly arrived
- * remote row against one already in SQLite — so the comparison is made on
- * instants rather than on punctuation.
- */
+/** True when `a` happened after `b`. Parsed, as a stored row may predate `canonicalInstant`. */
 export function isNewerThan(a: string, b: string): boolean {
   const ta = Date.parse(a);
   const tb = Date.parse(b);

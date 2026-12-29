@@ -10,16 +10,12 @@ interface Migration {
 }
 
 /**
- * Ordered schema steps.
+ * Ordered schema steps, each committed together with its `user_version` bump.
  *
- * Each one is applied inside its own transaction that also bumps
- * `user_version`, so a step either lands whole or not at all. That matters more
- * than it looks: SQLite rolls back DDL like everything else, so a migration
- * interrupted by a crash, a full disk, or the OS killing the app on launch
- * leaves the database exactly as it was, and the next launch retries that one
- * step. Bumping the version only after the last step would let a half-applied
- * schema be replayed from the start, where `CREATE TABLE trips` fails on the
- * table it just made and the app can never open its own database again.
+ * SQLite rolls back DDL too, so an interrupted step leaves the database as it was
+ * and is retried on next launch. Do not bump the version once at the end: a
+ * half-applied run would replay from step 1, fail on `CREATE TABLE trips`, and
+ * the app could never open its database again.
  */
 const MIGRATIONS: Migration[] = [
   {
@@ -181,17 +177,13 @@ const MIGRATIONS: Migration[] = [
   {
     to: 7,
     /**
-     * Card cashback gets its own columns, so a purchase made through ShopBack
-     * and paid on the card can claim both instead of picking one.
+     * Card cashback gets its own columns, so one purchase can claim both schemes.
      *
-     * Existing card claims live in the `shopback_*` columns and are moved
-     * across. Deliberately without touching `updated_at` or `dirty`: the
-     * partner phone may still be on a build with no `card_*` columns, and
-     * pushing the moved shape would land there as a row whose `shopback_*` is
-     * suddenly empty, deleting a claim it can no longer see. Leaving the sync
-     * columns alone keeps the server on the old shape until the expense is
-     * next edited, and the read paths go on understanding both shapes anyway —
-     * which they have to, since a row in the old shape can arrive at any time.
+     * Moving old card claims deliberately leaves `updated_at` and `dirty` alone.
+     * Marking them dirty would push the moved shape, and an older partner build
+     * has no `card_*` columns: it would see only an emptied `shopback_*` and lose
+     * the claim. The server keeps the old shape until the expense is next edited,
+     * so read paths must handle both.
      */
     up: async (db) => {
       await db.execAsync(`
@@ -220,16 +212,12 @@ const MIGRATIONS: Migration[] = [
   {
     to: 8,
     /**
-     * The card's currency conversion fee, recorded per purchase instead of as
-     * the old always-on Settings markup. Cash and NZD spend never carried one,
-     * so applying a single rate to everything overstated exactly the purchases
-     * it was not charged on.
+     * The card's conversion fee, per purchase, replacing the global markup
+     * setting.
      *
-     * Existing rows stay null rather than being backfilled. Their `amount_nzd`
-     * already holds whatever the markup setting was at the moment each was
-     * saved, and that value is not recoverable from the row — a backfill would
-     * have to guess, and guessing wrong here silently rewrites the ledger of a
-     * trip already underway. Null means "not recorded", which is the truth.
+     * Existing rows stay null, meaning "not recorded". Their `amount_nzd`
+     * includes whatever the markup was when each was saved, which the row does
+     * not hold, so a backfill would guess and rewrite the ledger.
      */
     up: async (db) => {
       await db.execAsync(`ALTER TABLE expenses ADD COLUMN fx_fee_pct REAL`);
@@ -244,14 +232,9 @@ const MIGRATIONS: Migration[] = [
   },
 ];
 
-/**
- * Runs on every app launch via SQLiteProvider's `onInit`. Uses the
- * `PRAGMA user_version` pattern so each migration applies exactly once.
- */
+/** Runs on every app launch, as SQLiteProvider's `onInit`. */
 export async function migrateDbIfNeeded(db: SQLiteDatabase) {
-  // WAL is a property of the database file rather than of the schema, and it
-  // cannot be set from inside a transaction, so it is applied up front instead
-  // of as a versioned step. Re-setting the mode it is already in is a no-op.
+  // Cannot be set inside a transaction, so it is not a versioned step.
   await db.execAsync(`PRAGMA journal_mode = 'wal'`);
 
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');

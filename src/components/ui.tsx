@@ -155,7 +155,7 @@ export function Button({
   );
 }
 
-/** Horizontally scrolling single-select chip row, used for categories and countries. */
+/** Horizontally scrolling single-select chip row. */
 export function ChipRow<T extends string>({
   options,
   value,

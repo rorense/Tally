@@ -38,10 +38,10 @@ not need a build.
 Quick check before assuming:
 
 ```bash
-git diff <last-release-tag> --stat -- package.json app.json eas.json
+git diff <commit of the installed build> --stat -- package.json package-lock.json app.json
 ```
 
-Empty output means an update will do.
+Empty output means an update will do. `eas build:list` shows the commit each build was made from.
 
 ## Shipping an update
 
@@ -153,11 +153,7 @@ Do the swap before the trip, in this order:
 Rehearse sync again afterwards, and do not install from TestFlight on that phone
 again: it puts the 90-day limit back.
 
-### First iOS build only
-
-`eas submit` offers to create the App Store Connect app record. Let it. One snag: the App Store Connect name must be unique across the entire App Store, and "Tally" is taken. Use anything free — "Tally Travel Budget" works. It only affects the App Store Connect listing; the home screen name comes from `expo.name` in `app.json`, so it still installs as **Tally**.
-
-This only matters on the TestFlight route. An ad-hoc build needs no App Store Connect record at all.
+The App Store Connect record for the TestFlight route already exists (`ascAppId` in `eas.json`). Its listing name differs from Tally because that name was taken; the home screen name comes from `expo.name` in `app.json`.
 
 ## Adding a travel partner
 
@@ -169,7 +165,7 @@ On the TestFlight route instead: add them in App Store Connect → **Users and A
 
 **The app, on Android.** Send them the APK.
 
-**The trip.** They create their own account in the app, then Settings → Join a trip, and enter the code from your Share screen. They must be online for that one step; everything after works offline.
+**The trip.** They create their own account in the app, sign in, then open New trip, pick **Join with code**, and enter the code from your Share screen. They must be online for that one step; everything after works offline.
 
 ## Supabase
 

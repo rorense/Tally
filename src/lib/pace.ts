@@ -1,11 +1,7 @@
 import { daysBetween } from './dates.ts';
 import { round2 } from './money.ts';
 
-/**
- * Straight-line budget used by the dashboard and the cumulative chart.
- * Spreads the trip total evenly across every day of the trip, then reports how
- * much of that line you should have spent by `elapsedDays`.
- */
+/** What an even daily spread of the trip budget would have used by `elapsedDays`. */
 export function budgetPaceNzd(
   budgetNzd: number,
   startDate: string,

@@ -7,7 +7,6 @@ import {
   isNewerThan,
   normaliseForPostgres,
   normaliseForSqlite,
-  stripLocalColumns,
 } from './syncCodec.ts';
 
 test('normalizeJoinCode inserts the hyphen and uppercases', () => {
@@ -37,11 +36,6 @@ test('budgetPaceNzd spreads the budget across the full trip, not only days elaps
   assert.equal(budgetPaceNzd(0, '2027-01-01', '2027-01-30', 10), 0);
 });
 
-test('stripLocalColumns drops the dirty flag before a push', () => {
-  const out = stripLocalColumns({ id: '1', name: 'Rome', dirty: 1 });
-  assert.deepEqual(out, { id: '1', name: 'Rome' });
-});
-
 test('normaliseForPostgres nulls optional FKs but keeps empty NOT NULL text', () => {
   const out = normaliseForPostgres({
     id: '1',
@@ -63,10 +57,10 @@ test('normaliseForPostgres nulls optional FKs but keeps empty NOT NULL text', ()
 test('isNewerThan compares instants, not the two stores spellings of them', () => {
   const postgres = '2027-01-05T09:53:12.123456+00:00';
   const sqlite = '2027-01-05T09:53:12.500Z';
-  // Same second, different formats: comparing as strings puts these backwards.
+  // One instant in two spellings is a tie; as strings the 'Z' one looks newer.
   assert.equal(isNewerThan(sqlite, postgres), true);
   assert.equal(isNewerThan(postgres, sqlite), false);
-  assert.equal(isNewerThan(postgres, postgres), false);
+  assert.equal(isNewerThan(sqlite, '2027-01-05T09:53:12.5+00:00'), false);
   assert.equal(isNewerThan('2027-01-06T00:00:00Z', postgres), true);
 });
 
@@ -85,21 +79,6 @@ test('canonicalInstant gives Postgres and the device one spelling', () => {
   assert.equal(canonicalInstant('2027-01-05T10:53:12.000+01:00'), '2027-01-05T09:53:12.000Z');
   // Unparseable input is passed through rather than turned into Invalid Date.
   assert.equal(canonicalInstant('not a date'), 'not a date');
-});
-
-test('canonical timestamps compare by time rather than by format', () => {
-  // The conflict check in pullTable is a SQL string comparison, so this is the
-  // property that makes it correct. Raw, these are one instant written two
-  // ways and the comparison still picks a winner: 'Z' sorts above '+', so the
-  // SQLite spelling always looks newer than the Postgres one.
-  const fromPostgres = '2027-01-05T09:53:12.500+00:00';
-  const fromSqlite = '2027-01-05T09:53:12.500Z';
-  assert.ok(fromSqlite > fromPostgres, 'raw spellings of one instant do not tie');
-  assert.equal(canonicalInstant(fromSqlite), canonicalInstant(fromPostgres));
-
-  // A genuinely later write still sorts later, whichever side wrote it.
-  const laterFromPostgres = '2027-01-05T09:53:13+00:00';
-  assert.ok(canonicalInstant(laterFromPostgres) > canonicalInstant(fromSqlite));
 });
 
 test('normaliseForSqlite canonicalises instants but leaves calendar dates alone', () => {

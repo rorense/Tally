@@ -5,10 +5,6 @@ import { Colors, onFill, radius, spacing, type } from '../theme/theme';
 import { useTheme, useThemedStyles } from '../theme/useTheme';
 import { TripSwitcherHeader } from './TripSwitcherHeader';
 
-/**
- * Compact header control. When signed out, opens the account modal. When signed
- * in, a tap on the email snippet jumps to Settings for sync / sign-out.
- */
 function AuthHeaderButton() {
   const { configured, session, awaitingConnection, email } = useAuth();
   const styles = useThemedStyles(createStyles);
@@ -44,7 +40,6 @@ function AuthHeaderButton() {
   );
 }
 
-/** Trip switcher (when a trip is active) plus auth, for tab headerRight. */
 export function HeaderActions() {
   const styles = useThemedStyles(createStyles);
   return (

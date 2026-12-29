@@ -1,7 +1,6 @@
 /**
- * Seed data for the `countries` table. Europe is not one currency and eurozone
- * membership changes over time, so the currency stays overridable on any
- * individual expense. A change here reaches installed phones only by migration.
+ * Seed rows for the `countries` table, inserted once by migration 1. Changing one
+ * here does not reach installed phones; that needs a new migration.
  */
 export const COUNTRY_SEED: { code: string; name: string; currency: string }[] = [
   { code: 'AT', name: 'Austria', currency: 'EUR' },

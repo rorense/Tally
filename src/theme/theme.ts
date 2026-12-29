@@ -1,11 +1,7 @@
 /**
- * Design tokens. Everything visual in the app resolves back to these values so
- * the look stays consistent without pulling in a UI framework.
- *
- * Colours come in a light and a dark palette sharing one shape. Nothing should
- * import a palette directly: use `useTheme` / `useThemedStyles` so a change of
- * scheme re-renders. Only the sizing and type scales below are shared, since
- * they do not vary between schemes.
+ * Design tokens. Do not import a palette directly: `useTheme` and
+ * `useThemedStyles` re-render on a scheme change. The loading screen is the
+ * exception, as it renders above ThemeProvider.
  */
 
 export type ColorScheme = 'light' | 'dark';
@@ -39,10 +35,8 @@ export interface Colors {
 }
 
 /**
- * Category colours are deliberately identical in both schemes. They are the
- * one thing the eye uses to track a category across the list rows and every
- * chart, so shifting them per scheme would cost more than the slight contrast
- * it would buy. They are only ever used as fills, never as text.
+ * Identical in both schemes, because colour is how a category is tracked across
+ * rows and charts. Fills only, never text.
  */
 const category: Record<CategoryName, string> = {
   Transport: '#4F8DFF',
@@ -74,9 +68,8 @@ const darkColors: Colors = {
 };
 
 /**
- * Not a straight inversion. The accent and status colours are darkened well
- * past their dark-scheme values, because a tint that reads as vivid on near
- * black drops to roughly 3:1 against white and stops being legible as text.
+ * Accent and status colours are darker here: the dark-scheme tints fall to
+ * between 1.8:1 and 3.4:1 on white, too faint for text.
  */
 const lightColors: Colors = {
   bg: '#F4F6FA',
@@ -103,11 +96,7 @@ export const palettes: Record<ColorScheme, Colors> = {
   dark: darkColors,
 };
 
-/**
- * Picks black or white text for an arbitrary fill. Chips and chart labels sit
- * on category colours that span pale yellow to deep violet, so a fixed
- * foreground is wrong for one end of that range whichever end you pick.
- */
+/** Near-black or white text, whichever suits the fill. */
 export function onFill(fill: string): string {
   const hex = fill.replace('#', '');
   if (hex.length !== 6) return '#FFFFFF';
@@ -136,11 +125,7 @@ export const radius = {
   pill: 999,
 } as const;
 
-/**
- * Durations in milliseconds. A sheet leaves faster than it arrives: an
- * entrance is being read as it happens and wants room to settle, while a
- * dismissal has already been decided and only needs to get out of the way.
- */
+/** Milliseconds. A sheet deliberately leaves faster than it arrives. */
 export const motion = {
   sheetIn: 260,
   sheetOut: 200,

@@ -46,9 +46,7 @@ export default function CashbackScreen() {
   const [byCategory, setByCategory] = useState<{ category: Category; total: number }[]>([]);
   const [tripSpend, setTripSpend] = useState(0);
 
-  // Every claim on the trip, unfiltered. The query already read them all and
-  // narrowed in JS, so re-running it per filter chip bought nothing; the chips
-  // now sort through what is already here and touch the database not at all.
+  // Every claim on the trip, unfiltered; the filter chips narrow it in memory.
   const load = useCallback(async () => {
     if (!activeTrip) {
       setClaims([]);
@@ -77,8 +75,8 @@ export default function CashbackScreen() {
 
   const items = useMemo(() => {
     const status = statusFromFilter(filter);
-    // listCashbackClaims already orders pending-first within date order, and
-    // filtering preserves that.
+    // Keeps the listCashbackClaims order: pending first, newest first within each
+    // status.
     return status === null ? claims : claims.filter((c) => c.status === status);
   }, [claims, filter]);
 

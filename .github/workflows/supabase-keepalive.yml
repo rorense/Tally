@@ -1,18 +1,12 @@
 name: Supabase keep-alive
 
-# Free-tier Supabase projects pause after ~7 days of inactivity, and un-pausing
-# is a manual click in the dashboard. Tally is used in bursts — once per trip,
-# months apart — so without this the first sync of every trip fails at the
-# airport. server_now() is the cheapest query the schema already has.
+# Free-tier Supabase projects pause after ~7 days idle, and un-pausing is a
+# manual click in the dashboard. Tally can go months between trips.
 #
-# Twice a week was not enough: on 2026-10-11 Supabase warned of inactivity three
-# days after a successful ping, so one tiny call every 3-4 days doesn't count as
-# "sufficient activity". Daily is the cheap next step.
-#
-# Daily was not enough either: ten straight successful daily pings, and Supabase
-# still warned on 2026-10-20. Supabase doesn't publish what it counts, so this is
-# a guess: more requests, across more than one service (PostgREST and Auth), at
-# several times of day. Nothing here needed a schema change or a wider anon grant.
+# Do not reduce the schedule. Supabase still warned of inactivity when this ran
+# twice a week (2026-10-11) and daily (2026-10-20). It does not publish what
+# counts, so this guesses: more requests, to PostgREST and Auth, several times a
+# day.
 
 on:
   schedule:
@@ -25,11 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Call server_now()
-        # Repository variables, not secrets. The anon key is publishable by
-        # design — it ships inside every installed copy of the app — and grants
-        # nothing on its own, since RLS is what scopes access. Keeping it a
-        # variable makes it readable in the settings UI, which is honest about
-        # what it is.
+        # Variables, not secrets: the anon key ships inside every installed copy
+        # of the app, and RLS is what scopes access. Repository-level, not
+        # environment: an approval rule on an environment would leave scheduled
+        # runs waiting on a human.
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}

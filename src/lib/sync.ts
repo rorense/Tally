@@ -27,22 +27,13 @@ const SYNCED_TABLES = [
 type SyncedTable = (typeof SYNCED_TABLES)[number];
 
 /**
- * Tables whose rows carry an identity beyond the primary key.
+ * Tables whose rows have an identity beyond the primary key.
  *
- * Anything both devices can create independently ends up here. A membership is
- * one: joining runs `join_trip_with_code`, which mints an id in Postgres, while
- * `ensureSelfMembership` mints a different one on the device. A category budget
- * is the other: saving the trip editor writes a row for every category, so two
- * travellers who each open that screen mint two ids for the same category of
- * the same trip.
- *
- * Either way it is two ids for one row, and `unique (trip_id, ...)` on both
- * stores rejects the second copy — the push fails on the server constraint and
- * the pull fails on the local index, wedging sync in both directions with no
- * way out, because the rejected rows stay dirty and are retried forever.
- *
- * Pushing and pulling on this key instead of `id` lets the two copies collapse
- * into one wherever they meet.
+ * Both phones can create these independently: joining a trip mints a membership
+ * id in Postgres while `ensureSelfMembership` mints another here, and each trip
+ * editor writes its own category budgets. The unique index then rejects the
+ * second copy, and the dirty row is retried forever, wedging push and pull.
+ * Syncing on this key collapses the two copies into one.
  */
 const NATURAL_KEYS: Partial<Record<SyncedTable, readonly string[]>> = {
   trip_members: ['trip_id', 'user_id'],
@@ -56,11 +47,8 @@ const LAST_USER_KEY = 'last_user_id';
 /**
  * Rows per request when pulling.
  *
- * PostgREST caps every response at the project's `max-rows` setting (1000 by
- * default), and it does so silently — a truncated page looks exactly like a
- * complete one. Paging until a request comes back empty is what makes a trip
- * with more expenses than the cap arrive in full instead of stopping at an
- * arbitrary row and never being fetched again.
+ * PostgREST silently caps a response at the project's `max-rows`, so a short page
+ * is not proof of the last one. Pull until a page is empty.
  */
 const PULL_PAGE_SIZE = 500;
 
@@ -76,26 +64,17 @@ async function columnsOf(db: SQLiteDatabase, table: string): Promise<string[]> {
   return rows.map((r) => r.name);
 }
 
-/**
- * Identity of a row for matching a pushed copy against what the server
- * returned. JSON rather than a joined string so no separator can appear inside
- * a value and make two different keys collide.
- */
+/** A row's identity as JSON, so no separator inside a value can make two keys collide. */
 function matchKey(row: Record<string, unknown>, naturalKey?: readonly string[]): string {
   return JSON.stringify((naturalKey ?? ['id']).map((c) => String(row[c] ?? '')));
 }
 
 /**
- * Marks a pushed row as clean and adopts whatever the server decided about it.
+ * Marks a pushed row clean and stores the `updated_at` the server stamped.
  *
- * `updated_at` is stamped by a database trigger rather than taken from the
- * phone, so the value that actually landed comes back in the response and is
- * written here. Without that, local and remote hold different timestamps for
- * the same write and the next pull compares them as a conflict.
- *
- * The `WHERE` clause is what keeps an edit made during the network round trip:
- * it bumped `updated_at`, so this no longer matches, the row stays dirty, and
- * the next pass sends it.
+ * Without the server's value, the next pull would see its own write as a
+ * conflict. The `WHERE` guard protects an edit made during the request: it bumped
+ * `updated_at`, so the row stays dirty and the next pass sends it.
  */
 async function stampPushedRow(
   db: SQLiteDatabase,
@@ -125,21 +104,13 @@ async function stampPushedRow(
 }
 
 /**
- * Sends a batch, and falls back to one request per row when the batch was
- * rejected for something a single row did.
+ * Sends a batch, falling back to one request per row when a single row caused the
+ * rejection. PostgREST applies a batch as one statement, so one bad row fails the
+ * rest, and the same batch would be retried forever.
  *
- * PostgREST applies a batch as one statement, so one row Postgres will not take
- * fails every other row in the request alongside it. All of them keep their
- * dirty flag, the next pass assembles the same doomed batch, and that table
- * stops moving for good — which is how one category budget holding a
- * `(trip_id, category)` the server already had under another id stopped a
- * trip's expenses syncing too.
- *
- * `23xxx` is Postgres' integrity-violation class: unique, foreign key, not
- * null, check. Each is a property of one row, so resending individually isolates
- * the offender and lets everything else land. Anything else — an expired token,
- * RLS, a dropped connection — would fail identically row by row, so it is
- * reported as it stands instead of being turned into one request per row.
+ * `23xxx` is Postgres' integrity-violation class (unique, foreign key, not null,
+ * check), always one row's fault. An expired token or dropped connection fails
+ * every row alike, so those throw at once.
  */
 async function upsertRows(
   table: SyncedTable,
@@ -252,10 +223,8 @@ async function pushTable(
 /**
  * Writes one page of remote rows into SQLite.
  *
- * Conflicts resolve last-write-wins on `updated_at`, with one exception the
- * WHERE clause spells out: a row still marked dirty holds an edit the server
- * has not seen, so it is never overwritten. It wins until the next push carries
- * it up, which is the whole promise of an offline-first store.
+ * Last write wins on `updated_at`, except that a dirty row is never overwritten:
+ * it holds an edit the server has not seen, and the next push sends it.
  */
 async function applyRemoteRows(
   db: SQLiteDatabase,
@@ -270,13 +239,10 @@ async function applyRemoteRows(
       const row = normaliseForSqlite(remote);
 
       if (naturalKey) {
-        // The same row under a different id. `ON CONFLICT(id)` cannot see that
-        // collision, so the unique index would abort the entire pull. Settle it
-        // the way every other conflict here is settled — newest write wins,
-        // except that a dirty duplicate holds an edit the server has not seen
-        // and is never deleted, exactly as the WHERE clause below never
-        // overwrites one. Skipped instead: the next push carries the local row
-        // up on this same key, and the two stores converge on it then.
+        // The same row under a different id, which `ON CONFLICT(id)` cannot see,
+        // so the unique index would abort the pull. Newest write wins here too,
+        // but a dirty duplicate is skipped, not deleted: the next push sends it
+        // on this same key.
         const dup = await db.getFirstAsync<{ id: string; updated_at: string; dirty: number }>(
           `SELECT id, updated_at, dirty FROM ${table}
            WHERE ${naturalKey.map((c) => `${c} = ?`).join(' AND ')} AND id <> ?`,
@@ -312,7 +278,7 @@ async function applyRemoteRows(
   });
 }
 
-/** Whoever is signed in right now, read from the local session store. */
+/** The signed-in user's id. May refresh the token, so null can also mean that refresh failed. */
 async function currentUserId(): Promise<string | null> {
   if (!supabase) return null;
   const { data } = await supabase.auth.getSession();
@@ -348,11 +314,9 @@ async function pullTable(
     if (error) throw new Error(`pull ${table}: ${error.message}`);
     if (!data || data.length === 0) break;
 
-    // The session can end while a pass is in flight. Signing out erases this
-    // device, and a page that was already on the wire would otherwise put the
-    // rows straight back — quietly undoing the one thing the confirmation
-    // dialog promised. Checked before the write, not before the request, so it
-    // catches a response that outlived the account it was fetched for.
+    // Signing out erases this device, and a page already on the wire would put
+    // the rows back. Checked after the response and before the write, to catch
+    // it.
     if ((await currentUserId()) !== userId) break;
 
     await applyRemoteRows(db, table, data as Record<string, unknown>[]);
@@ -368,19 +332,11 @@ async function pullTable(
 export type SyncTrigger = 'manual' | 'reconnect' | 'foreground' | 'startup';
 
 /**
- * Guarantees the signed-in user is a member of every *unclaimed* trip on this
- * device.
+ * Records the signed-in user as a member of every local trip that has none, which
+ * is how a trip created before signing in gets its owner.
  *
- * Trips can be created offline, before any account exists, so membership cannot
- * be written at creation time. Without this backfill the creator would push a
- * trip and then be locked out of it by their own RLS policy, which scopes
- * access through trip_members.
- *
- * "Unclaimed" is doing real work in that sentence. A trip that already has a
- * member belongs to whoever that is, and the local database outlives a sign-out
- * — so enrolling into every local trip meant the next account signed in on a
- * borrowed phone was quietly granted permanent server-side access to the
- * previous traveller's trips and expenses.
+ * Trips that already have a member are skipped: a session can end without a wipe,
+ * and enrolling here would give the next account someone else's trips.
  */
 async function ensureSelfMembership(
   db: SQLiteDatabase,
@@ -402,13 +358,11 @@ async function ensureSelfMembership(
 }
 
 /**
- * Resets the watermark when a different account signs in on this device.
+ * Resets the watermark when a different account signs in.
  *
- * The watermark means "this device already holds everything written before
- * now", which is only ever true of one account's view of the server. Carrying
- * it across a switch makes the new account's first pull skip every row written
- * before it signed in — the same empty-budget failure `requestFullPull` exists
- * to prevent, arrived at from the other direction.
+ * It means "this device holds everything written before now", which is true of
+ * one account only. Kept across a switch, it would make the new account's first
+ * pull skip every older row.
  */
 async function resetWatermarkOnAccountChange(
   db: SQLiteDatabase,
@@ -435,10 +389,7 @@ async function serverNow(): Promise<string | null> {
   return null;
 }
 
-/**
- * One full sync pass. Push before pull so local work is never overwritten by a
- * server copy that predates it.
- */
+/** One full sync pass: push, then pull. `applyRemoteRows` never overwrites a dirty row. */
 export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<SyncResult> {
   if (!supabase) return { ok: false, pushed: 0, pulled: 0, error: 'Sync not configured' };
 
@@ -488,15 +439,10 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
       return { ok: false, pushed, pulled, error: 'Signed out during sync' };
     }
 
-    // The watermark only moves once every pull has landed, so a failed pull is
-    // retried rather than skipped. A failed push does not hold it back: those
-    // rows are tracked by their dirty flag, not by the clock.
-    //
-    // It has to be the database's clock. The device's would let a phone running
-    // fast park the watermark in the future and skip every partner write from
-    // then on, so a pass that could not read the server clock leaves it where
-    // it was: the next pass re-pulls this window, which costs bandwidth and
-    // loses nothing.
+    // Moves only once every pull has landed, so a failed pull is retried; failed
+    // pushes are tracked by the dirty flag. It must be the database's clock: a
+    // phone running fast would skip partner writes. Without a server clock it
+    // stays put and the next pass re-pulls this window.
     if (startedAt) {
       await setSyncState(db, LAST_PULLED_KEY, startedAt);
       // Only the request this pass answered. A trip joined since then has
@@ -525,24 +471,13 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
 }
 
 /**
- * Removes everything belonging to the account, leaving the device's own
- * preferences alone. Runs on sign-out.
+ * Removes everything belonging to the account. Runs on sign-out, because the
+ * database outlives the session and the next person to sign in could read it.
+ * Unsynced rows are lost, so the caller must have said so.
  *
- * The local database outlives a session, so without this a phone handed to
- * someone else still shows the previous traveller's trips and expenses to
- * whoever signs in next. They can no longer sync them — membership settles
- * that — but they can still read them, which is not what signing out looks
- * like it does.
- *
- * The FX cache and the country list stay: neither is personal, and refetching
- * rates needs a connection the next traveller may not have. Appearance and the
- * wifi-only preference stay for the same reason — they describe the phone, not
- * the person. `sync_state` goes, so signing the same account back in starts
- * from a clean watermark and pulls the trips down again rather than trusting a
- * record of what a now-empty database had already seen.
- *
- * Anything still dirty is genuinely gone. The caller is expected to have said
- * so before getting here.
+ * The FX cache, country list, appearance and wifi preference stay: they describe
+ * the phone, not the person. `sync_state` goes, so signing back in pulls
+ * everything again instead of trusting a watermark for an empty database.
  */
 export async function clearAccountData(db: SQLiteDatabase): Promise<void> {
   await writeTransaction(db, async () => {
@@ -576,18 +511,13 @@ export async function getLastPulledAt(db: SQLiteDatabase): Promise<string | null
 }
 
 /**
- * Asks the next pass to ignore the watermark and fetch every row the account
- * can see.
+ * Asks the next pass to ignore the watermark and fetch every row the account can
+ * see. Needed after joining a trip: its rows were all written before the
+ * watermark, so an incremental pull would skip them for good.
  *
- * Joining a trip is what needs this. The watermark means "this device holds
- * everything written before now", which is only true of trips it was already a
- * member of. Every row of a trip joined today was written before it, so an
- * incremental pull skips the trip's legs, budgets and expenses for good and the
- * new member is left looking at an empty budget.
- *
- * It is stored apart from the watermark because a pass already in flight is
- * about to write a fresh one. Each request is unique, so a full pull already in
- * flight cannot clear a request made after it started.
+ * It is stored apart from the watermark because a pass already in flight is about
+ * to write a fresh one. Each request is unique, so a full pull already in flight
+ * cannot clear a request made after it started.
  */
 export async function requestFullPull(db: SQLiteDatabase): Promise<void> {
   await setSyncState(db, FULL_PULL_KEY, randomUUID());

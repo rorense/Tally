@@ -18,12 +18,7 @@ export interface AppSettings {
   activeTripId: string | null;
   /** Defaults on, to protect a limited European eSIM plan. */
   wifiOnlySync: boolean;
-  /**
-   * The card's currency conversion fee, prefilled when the fee is ticked on an
-   * expense. Never applied on its own: a purchase converts at the mid-market
-   * rate unless that expense says the fee was charged, because cash and NZD
-   * spend carry no conversion at all.
-   */
+  /** The card's conversion fee. Prefills the expense form; never applied on its own. */
   fxFeePct: number;
   /** Rate the credit card pays back, prefilled when tagging a card expense. */
   cardCashbackPct: number;

@@ -8,10 +8,6 @@ import { useTheme, useThemedStyles } from '../theme/useTheme';
 import { BottomSheet } from './BottomSheet';
 import { TripIllustration } from './TripIllustration';
 
-/**
- * Compact trip picker for the header's right side. Opens a sheet so you can
- * switch trips without bouncing back to the Trip tab.
- */
 export function TripSwitcherHeader() {
   const { activeTrip, trips, setActiveTrip } = useApp();
   const styles = useThemedStyles(createStyles);
@@ -53,8 +49,8 @@ export function TripSwitcherHeader() {
                 key={t.id}
                 style={[styles.row, active && styles.rowActive]}
                 onPress={async () => {
-                  // Dismiss first. The switch reads SQLite, and awaiting it
-                  // here left the sheet sitting open for the round trip.
+                  // Dismiss first, so the sheet does not stay open while SQLite
+                  // is read.
                   setOpen(false);
                   if (!active) await setActiveTrip(t.id);
                 }}>

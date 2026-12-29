@@ -4,8 +4,6 @@ import type {
   CashbackType,
   Expense,
 } from '../db/types';
-// Explicit extension so Node's type stripping can load this module directly
-// from cashback.test.ts; Metro resolves the exact path just the same.
 import { formatMoney, round2 } from './money.ts';
 
 /**
@@ -132,12 +130,10 @@ export interface CashbackChoice {
 /**
  * The cashback columns to save for one expense: the inverse of `cashbackClaims`.
  *
- * Every column is written, and a claim that is switched off comes back null.
- * That is also what moves a legacy card claim out of the `shopback_*` columns
- * into its own. Each claim keeps the status and confirmation time it had, read
- * through `cashbackClaims` so a legacy claim's state survives the move; a new
- * one starts at `initialCashbackStatus`, confirmed at `now` if it starts
- * confirmed.
+ * Every column is written, and a claim that is switched off comes back null. That
+ * is also what moves a legacy card claim out of the `shopback_*` columns into its
+ * own. Each claim keeps its status and confirmation time, read through
+ * `cashbackClaims` so a legacy claim's state survives the move.
  */
 export function cashbackColumns(
   previous: CashbackRow | null,
@@ -192,11 +188,8 @@ export function cashbackColumns(
   return out;
 }
 
-// ------------------------------------------------------------ the same, in SQL
-//
-// The aggregates cannot call `cashbackClaims`, so its rules are spelled a second
-// time here, next to it, and cashback.test.ts runs both over the same rows. Each
-// fragment reads the columns of one `expenses` row.
+// `cashbackClaims` again in SQL, for the aggregates that cannot call it. Change
+// both together: cashback.test.ts runs them over the same rows.
 
 /** Card cashback written into its own columns, the current shape. */
 const CARD_COLUMNS_SQL = `(card_value IS NOT NULL OR card_amount_nzd IS NOT NULL)`;
@@ -246,7 +239,7 @@ export const CASHBACK_CLAIMS_SQL = `
  * confirmed from the moment it is logged. ShopBack offers have to be verified
  * in the app, so they start pending.
  */
-export function initialCashbackStatus(source: CashbackSource): CashbackStatus {
+function initialCashbackStatus(source: CashbackSource): CashbackStatus {
   return source === 'card' ? 'confirmed' : 'pending';
 }
 
@@ -261,7 +254,6 @@ export function cashbackStatusLabel(status: CashbackStatus): string {
   }
 }
 
-/** Where the cashback comes from, for rows that mix both schemes. */
 export function cashbackSourceLabel(source: CashbackSource): string {
   return source === 'card' ? 'Card' : 'ShopBack';
 }

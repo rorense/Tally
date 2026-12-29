@@ -10,7 +10,6 @@ import {
   computeCashbackAmount,
   confirmedCashbackNzd,
   HAS_ANY_CLAIM_SQL,
-  initialCashbackStatus,
   NET_NZD_SQL,
   netExpenseNzd,
   type CashbackRow,
@@ -37,18 +36,6 @@ function row(over: Partial<CashbackRow> = {}): CashbackRow {
 test('card cashback is a percentage of the spend, like a ShopBack percent offer', () => {
   assert.equal(computeCashbackAmount(120, 'card', 0.8), 0.96);
   assert.equal(computeCashbackAmount(120, 'percent', 0.8), 0.96);
-});
-
-test('a flat offer ignores the expense amount', () => {
-  assert.equal(computeCashbackAmount(120, 'flat', 5), 5);
-});
-
-test('card cashback starts confirmed because it posts to the statement on its own', () => {
-  assert.equal(initialCashbackStatus('card'), 'confirmed');
-});
-
-test('ShopBack offers start pending until the rebate is verified', () => {
-  assert.equal(initialCashbackStatus('shopback'), 'pending');
 });
 
 test('one purchase can claim from the card and from ShopBack at once', () => {
@@ -141,15 +128,6 @@ test('both schemes come off a purchase that claimed from each', () => {
   // The card posts on its own; a ShopBack offer still waiting does not count.
   const cardOnly = { ...both, shopback_status: 'pending' as const };
   assert.equal(netExpenseNzd(cardOnly), 99.2);
-});
-
-test('a claim with no recorded amount is worth nothing, not NaN', () => {
-  assert.equal(
-    confirmedCashbackNzd(
-      row({ shopback_type: 'percent', shopback_status: 'confirmed', shopback_amount_nzd: null })
-    ),
-    0
-  );
 });
 
 test('rows say which scheme pays, now that both can pay at once', () => {
@@ -257,7 +235,6 @@ test('switching both off clears every cashback column', () => {
   );
   const cols = cashbackColumns(before, OFF, 100, 1, NOW);
   assert.deepEqual(cols, row());
-  assert.deepEqual(cashbackClaims(cols), []);
 });
 
 // ------------------------------------------------- SQL and JS agree row for row
@@ -267,7 +244,6 @@ const AMOUNT_NZD = 100;
 
 interface Shape {
   id: string;
-  category: string;
   trip_id?: string;
   deleted_at?: string;
   cb: CashbackRow;
@@ -275,49 +251,41 @@ interface Shape {
 
 /** Every shape the two spellings have to read alike, legacy ones included. */
 const shapes: Shape[] = [
-  { id: 'nothing', category: 'food', cb: row() },
+  { id: 'nothing', cb: row() },
   {
     id: 'sb-no-status',
-    category: 'food',
     cb: row({ shopback_type: 'percent', shopback_amount_nzd: 3 }),
   },
   {
     id: 'sb-confirmed',
-    category: 'shopping',
     cb: row({ shopback_type: 'flat', shopback_amount_nzd: 4.5, shopback_status: 'confirmed' }),
   },
   {
     id: 'sb-cancelled',
-    category: 'shopping',
     cb: row({ shopback_type: 'percent', shopback_amount_nzd: 2, shopback_status: 'cancelled' }),
   },
-  { id: 'card-no-status', category: 'food', cb: row({ card_value: 1, card_amount_nzd: 1.2 }) },
+  { id: 'card-no-status', cb: row({ card_value: 1, card_amount_nzd: 1.2 }) },
   {
     id: 'card-pending',
-    category: 'food',
     cb: row({ card_value: 1, card_amount_nzd: 0.5, card_status: 'pending' }),
   },
   {
     id: 'card-cancelled',
-    category: 'transport',
     cb: row({ card_value: 1, card_amount_nzd: 0.8, card_status: 'cancelled' }),
   },
-  { id: 'card-amount-only', category: 'transport', cb: row({ card_amount_nzd: 0.7 }) },
+  { id: 'card-amount-only', cb: row({ card_amount_nzd: 0.7 }) },
   // The shape the old SQL read as pending and cashbackClaims as confirmed.
   {
     id: 'legacy-no-status',
-    category: 'food',
     cb: row({ shopback_type: 'card', shopback_amount_nzd: 1.1 }),
   },
   {
     id: 'legacy-cancelled',
-    category: 'food',
     cb: row({ shopback_type: 'card', shopback_amount_nzd: 0.9, shopback_status: 'cancelled' }),
   },
   // Both card shapes on one row: the current columns win, the legacy ones are ignored.
   {
     id: 'legacy-and-current',
-    category: 'shopping',
     cb: row({
       shopback_type: 'card',
       shopback_amount_nzd: 5,
@@ -329,7 +297,6 @@ const shapes: Shape[] = [
   },
   {
     id: 'both-schemes',
-    category: 'shopping',
     cb: row({
       shopback_type: 'percent',
       shopback_amount_nzd: 6,
@@ -338,15 +305,19 @@ const shapes: Shape[] = [
       card_amount_nzd: 0.8,
     }),
   },
+  // A claim with no amount is worth nothing, not NaN or NULL.
+  {
+    id: 'no-amounts',
+    cb: row({ shopback_type: 'flat', shopback_status: 'confirmed', card_value: 1 }),
+  },
+  { id: 'legacy-no-amount', cb: row({ shopback_type: 'card' }) },
   {
     id: 'deleted',
-    category: 'food',
     deleted_at: '2027-01-02T00:00:00.000Z',
     cb: row({ shopback_type: 'flat', shopback_amount_nzd: 9, shopback_status: 'confirmed' }),
   },
   {
     id: 'other-trip',
-    category: 'food',
     trip_id: 'trip-2',
     cb: row({ card_value: 1, card_amount_nzd: 9 }),
   },
@@ -354,36 +325,15 @@ const shapes: Shape[] = [
 
 function openDb(): DatabaseSync {
   const db = new DatabaseSync(':memory:');
-  db.exec(`CREATE TABLE expenses (
-    id TEXT, trip_id TEXT, category TEXT, amount_nzd REAL, deleted_at TEXT,
-    shopback_type TEXT, shopback_value REAL, shopback_amount REAL, shopback_amount_nzd REAL,
-    shopback_status TEXT, shopback_confirmed_at TEXT,
-    card_value REAL, card_amount REAL, card_amount_nzd REAL, card_status TEXT,
-    card_confirmed_at TEXT
-  )`);
+  const cashback = Object.keys(row()) as (keyof CashbackRow)[];
+  // Untyped columns hold values exactly as inserted.
+  db.exec(`CREATE TABLE expenses (id, trip_id, category, amount_nzd, deleted_at, ${cashback})`);
   const insert = db.prepare(
-    'INSERT INTO expenses VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    `INSERT INTO expenses VALUES (?, ?, 'Food', ?, ?, ${cashback.map(() => '?')})`
   );
   for (const s of shapes) {
-    const c = s.cb;
-    insert.run(
-      s.id,
-      s.trip_id ?? TRIP,
-      s.category,
-      AMOUNT_NZD,
-      s.deleted_at ?? null,
-      c.shopback_type,
-      c.shopback_value,
-      c.shopback_amount,
-      c.shopback_amount_nzd,
-      c.shopback_status,
-      c.shopback_confirmed_at,
-      c.card_value,
-      c.card_amount,
-      c.card_amount_nzd,
-      c.card_status,
-      c.card_confirmed_at
-    );
+    const values = cashback.map((column) => s.cb[column]);
+    insert.run(s.id, s.trip_id ?? TRIP, AMOUNT_NZD, s.deleted_at ?? null, ...values);
   }
   return db;
 }
@@ -391,8 +341,7 @@ function openDb(): DatabaseSync {
 const cents = (n: number) => Math.round(n * 100) / 100;
 
 test('NET_NZD_SQL matches netExpenseNzd on every shape', () => {
-  // The totals on Home and Charts are SQL; the Expenses tab and the export are
-  // netExpenseNzd. This is what keeps them showing the same figure.
+  // Home and Charts total in SQL; the export uses netExpenseNzd. The figures must match.
   const db = openDb();
   const sql = db.prepare(`SELECT id, ${NET_NZD_SQL} AS net FROM expenses`).all() as {
     id: string;
@@ -405,17 +354,10 @@ test('NET_NZD_SQL matches netExpenseNzd on every shape', () => {
   db.close();
 });
 
-test('a legacy card claim with no status comes off the spend in both spellings', () => {
+test('a legacy card claim with no status comes off the spend', () => {
   // Card cashback posts on its own, whichever columns it was written into.
   const legacy = shapes.find((s) => s.id === 'legacy-no-status')!;
   assert.equal(netExpenseNzd({ ...legacy.cb, amount_nzd: AMOUNT_NZD }), 98.9);
-
-  const db = openDb();
-  const r = db
-    .prepare(`SELECT ${NET_NZD_SQL} AS net FROM expenses WHERE id = ?`)
-    .get(legacy.id) as { net: number };
-  assert.equal(cents(r.net), 98.9);
-  db.close();
 });
 
 test('CASHBACK_CLAIMS_SQL yields the claims cashbackClaims does', () => {

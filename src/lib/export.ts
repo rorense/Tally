@@ -37,11 +37,8 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
 
   const pretrip = (e: Expense) => isPretrip(e, trip.start_date);
 
-  // Oldest first reads better in a spreadsheet than the newest-first app list.
-  // Pretrip rows sort before dated spend so the ledger matches the workbook.
-  // Grouped on the same test the ledger labels with, so the block stays
-  // contiguous rather than relying on dated-before-start rows happening to
-  // sort next to flagged ones.
+  // Oldest first, with every pretrip row in one block at the top, by the same
+  // test `dayKey` uses.
   const ordered = [...expenses].sort((a, b) => {
     if (pretrip(a) !== pretrip(b)) return pretrip(a) ? -1 : 1;
     const byDate = a.local_date.localeCompare(b.local_date);
@@ -58,9 +55,8 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
   }
 
   /**
-   * Only rows that recorded a fee. One logged before the fee was tracked has it
-   * baked into `amount_nzd` with nothing to say so, and reporting the gap from
-   * the mid-market rate as a fee would be a guess dressed up as a figure.
+   * Null when no fee was recorded. Older rows may have one baked into
+   * `amount_nzd`, so never infer it from the rate.
    */
   const feeNzd = (e: Expense) =>
     e.fx_fee_pct != null ? fxFeeNzd(e.amount_nzd, e.amount, e.rate_to_nzd) : null;
@@ -78,8 +74,6 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
   }
   if (!rateByCurrency.has('NZD')) rateByCurrency.set('NZD', 1);
 
-  // Stacked beside the ledger, matching the hand workbook: FX table, trip
-  // total, then per-category spends (and budgets when set).
   const sidePanel: CellValue[][] = [];
   for (const [currency, rate] of [...rateByCurrency.entries()].sort(([a], [b]) =>
     a.localeCompare(b)

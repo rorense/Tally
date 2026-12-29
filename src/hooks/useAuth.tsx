@@ -30,10 +30,9 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 /**
- * Holds the Supabase session, and nothing else. Screens deliberately do not
- * gate on this: tokens expire hourly and refresh over the network, so any UI
- * that required a valid session would lock you out of your own expense list
- * after a week in poor signal. The session matters only when sync runs.
+ * Holds the Supabase session. Screens do not gate on it: tokens expire hourly and
+ * refresh over the network, so gating would lock you out of your own expense list
+ * in poor signal.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const db = useSQLiteContext();
@@ -76,22 +75,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
     if (error) return { error: error.message, needsEmailConfirmation: false };
 
-    // With Supabase's default "Confirm email" setting the account is created but
-    // no session is issued until the emailed link is clicked. Surfacing that is
-    // the difference between a clear instruction and appearing to do nothing.
+    // With Supabase's default "Confirm email" setting, no session is issued until
+    // the emailed link is clicked, so the screen has to say so.
     return { error: null, needsEmailConfirmation: data.session === null };
   }, []);
 
   /**
-   * Ends the session and takes the account's data off the device with it.
-   *
-   * The wipe lives here rather than at the button so there is no way to sign
-   * out without it, and it runs first on purpose: if the two steps cannot both
-   * complete, a signed-in session holding its own data is a better place to
-   * land than a signed-out phone still holding somebody else's.
-   *
-   * Callers are expected to have confirmed with the traveller — unsynced work
-   * does not survive this.
+   * Wipes the account's data off the device, then ends the session. The wipe
+   * lives here so no caller can sign out without it, and it runs first so that a
+   * failed wipe leaves the phone signed in to the account whose data it holds.
+   * Unsynced work is lost, so the caller must have confirmed first.
    */
   const signOut = useCallback(async () => {
     if (!supabase) return clearAccountData(db);

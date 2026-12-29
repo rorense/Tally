@@ -30,11 +30,7 @@ const RatesContext = createContext<RatesContextValue | null>(null);
 /** Do not hammer the upstreams if the app is foregrounded repeatedly. */
 const MIN_INTERVAL_MS = 30 * 60 * 1000;
 
-/**
- * After a failure, retry far sooner. A half-hour lockout is right for throttling
- * successful fetches but wrong for a hotel wifi that comes good two minutes
- * later, which is most of what travelling looks like.
- */
+/** After a failure, retry sooner: hotel wifi often comes good within minutes. */
 const RETRY_INTERVAL_MS = 2 * 60 * 1000;
 
 export function RatesProvider({ children }: { children: ReactNode }) {
@@ -71,11 +67,9 @@ export function RatesProvider({ children }: { children: ReactNode }) {
   }, [db, reload]);
 
   /**
-   * Connectivity is no longer a precondition. NetInfo reports `null` before it
-   * has settled and stays wrong behind captive portals, and using it as a gate
-   * meant a bad reading skipped the fetch silently and left the cache stale with
-   * nothing on screen to say so. The fetch itself fails fast when truly offline,
-   * so it is cheaper to just try.
+   * Do not gate this on connectivity. NetInfo reports `null` before it settles
+   * and is wrong behind captive portals, so a bad reading would skip the fetch
+   * silently. The fetch fails fast when truly offline.
    */
   const maybeRefresh = useCallback(async () => {
     const wait = failed.current ? RETRY_INTERVAL_MS : MIN_INTERVAL_MS;
@@ -84,8 +78,6 @@ export function RatesProvider({ children }: { children: ReactNode }) {
   }, [refresh]);
 
   useEffect(() => {
-    // Rejections here used to be unhandled, which is how a broken refresh became
-    // invisible: no rates, no error, no clue.
     reload()
       .then(maybeRefresh)
       .catch((err: unknown) => setLastError(err instanceof Error ? err.message : String(err)));
@@ -98,7 +90,6 @@ export function RatesProvider({ children }: { children: ReactNode }) {
     return () => sub.remove();
   }, [maybeRefresh]);
 
-  // NetInfo now only *prompts* a retry when a connection appears.
   useEffect(() => {
     return NetInfo.addEventListener((state) => {
       if (state.isConnected) void maybeRefresh().catch(() => {});

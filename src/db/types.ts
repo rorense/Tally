@@ -56,22 +56,16 @@ export interface CategoryBudget extends SyncColumns {
 }
 
 /**
- * How cashback is calculated on an expense. `card` is a percentage too, but
- * from the credit card's own rate rather than a per-purchase offer, so it
- * defaults to the rate in Settings instead of being typed in each time.
+ * How cashback is calculated on an expense. `card` is a percentage that defaults
+ * to the rate in Settings.
  *
- * `card` is now only ever read out of `shopback_type`, never written there.
- * Builds from before a purchase could claim both schemes stored the card claim
- * in the `shopback_*` columns, and rows in that shape still arrive from a
- * partner phone that has not updated yet.
+ * Never write `card` to `shopback_type`. It is only read there: older builds
+ * stored card claims in the `shopback_*` columns, and a partner phone that has
+ * not updated still sends them.
  */
 export type CashbackType = 'flat' | 'percent' | 'card';
 
-/**
- * Which scheme pays a claim. One purchase can earn from both at once — going
- * through ShopBack to reach the merchant and then tapping the card at the till
- * — so the two are stored side by side rather than as one exclusive choice.
- */
+/** Which scheme pays a claim. One purchase can earn from both at once. */
 export type CashbackSource = 'card' | 'shopback';
 
 /**
@@ -97,25 +91,18 @@ export interface Expense extends SyncColumns {
    * The calendar date in the timezone the purchase happened in. Charts group by
    * this rather than `spent_at`, so an evening meal in Europe does not land on
    * the next day once converted to UTC or NZ time.
-   *
-   * Ignored for display/grouping when `is_pretrip` is set (flights/hotels
-   * bought before the trip window).
    */
   local_date: string;
   /**
-   * 1 when the purchase was made before travel (e.g. flights, accommodation).
-   * Pretrip spend still counts toward the trip budget but is not attributed
-   * to a trip day.
+   * 1 when flagged as bought before travel. Group with `isPretrip` instead, which
+   * also counts dates before the trip start.
    */
   is_pretrip: number;
   paid_by: string | null;
   /**
-   * Null when the purchase earns no cashback.
-   *
-   * The `shopback_` column prefix predates card cashback and stays as-is: the
-   * name is shared with Postgres and with whatever build the other phone is
-   * running, so renaming it mid-trip would need a migration on both sides for
-   * no behavioural gain.
+   * Null when there is no ShopBack claim. Rows from older builds can hold `card`.
+   * Do not rename the `shopback_*` columns mid-trip: Postgres and the other
+   * phone's build share these names.
    */
   shopback_type: CashbackType | null;
   /** Flat amount in the expense currency, or a percentage (e.g. 5 for 5%). */
@@ -125,27 +112,18 @@ export interface Expense extends SyncColumns {
   shopback_amount_nzd: number | null;
   shopback_status: CashbackStatus | null;
   shopback_confirmed_at: string | null;
-  /**
-   * The credit card's own cashback, kept in its own columns so one purchase can
-   * earn from the card and from ShopBack at the same time. Always a percentage
-   * of the spend, so there is no `card_type` to match `shopback_type`.
-   */
+  /** The credit card's own cashback. Always a percentage, so there is no `card_type`. */
   card_value: number | null;
   card_amount: number | null;
   card_amount_nzd: number | null;
   card_status: CashbackStatus | null;
   card_confirmed_at: string | null;
   /**
-   * The card's currency conversion fee on this purchase, as a percentage, or
-   * null when none was charged — cash, NZD spend, or a fee-free card.
+   * The card's currency conversion fee as a percentage, or null when none was
+   * charged or the row predates fee tracking.
    *
-   * The fee is already inside `amount_nzd`; the rate is kept so it can be shown
-   * on its own, and so reopening the expense restores the tick rather than
-   * quietly dropping the fee on the next save.
-   *
-   * Cashback is deliberately unaffected. Both schemes pay on the pre-fee spend,
-   * and the cashback columns are worked out from `amount` at the mid-market
-   * `rate_to_nzd`, so a fee can never inflate a rebate.
+   * Already included in `amount_nzd`; kept so the fee can be shown and the tick
+   * restored on edit. Cashback ignores it: both schemes pay on the pre-fee spend.
    */
   fx_fee_pct: number | null;
 }

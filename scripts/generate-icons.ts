@@ -16,7 +16,7 @@ if (!existsSync(OUT_DIR)) {
   throw new Error(`no assets directory at ${OUT_DIR} - run this from the project root`);
 }
 
-// Palette lifted from src/theme/theme.ts.
+// Copied from src/theme/theme.ts, except GLOW, which only the icons use.
 const BG = 0x0b0e14;
 const GLOW = 0x141d2e;
 const STROKE_TOP = 0x4bc5d9;
@@ -75,9 +75,9 @@ function encodePng(size: number, rgba: Uint8Array): Buffer {
 // --- Geometry ----------------------------------------------------------
 
 /**
- * The mark laid out on a 1024 grid centred at (512, 512). Its bounding box is
- * 596 x 476, so it clears both the iOS squircle and, once scaled by
- * FOREGROUND_SCALE, the 66% safe circle of an Android adaptive icon.
+ * The mark laid out on a 1024 grid centred at (512, 512). Its bounding box is 596
+ * x 476, so it clears both the iOS squircle and, once scaled by FOREGROUND_SCALE,
+ * the 66dp-of-108dp safe circle of an Android adaptive icon.
  */
 const GRID = 1024;
 const UPRIGHT_WIDTH = 76;

@@ -97,11 +97,8 @@ export default function SettingsScreen() {
   }
 
   /**
-   * Signing out clears this phone, so the dialog has to say what that costs.
-   *
-   * Synced work comes back on the next sign-in; anything still waiting does
-   * not, and the remedy is the Sync now button directly above this one — so the
-   * count is spelled out rather than left as a generic "are you sure".
+   * Signing out clears this phone, so the dialog says how many unsynced changes
+   * would be lost.
    */
   function confirmSignOut() {
     const stakes =
@@ -322,10 +319,7 @@ export default function SettingsScreen() {
             ? `${rates.size} currencies cached \u00B7 ${rateAgeLabel(nzdSample?.fetched_at) ?? 'unknown age'}`
             : 'No rates cached yet. Connect once before you fly.'}
         </Caption>
-        {/*
-          * A failed background refresh used to leave no trace at all, so rates
-          * that never arrived looked identical to rates that were simply fresh.
-          */}
+        {/* Shown so rates that never arrived do not pass for fresh ones. */}
         {rateError ? (
           <Text style={styles.rateError}>Last attempt failed: {rateError}</Text>
         ) : null}

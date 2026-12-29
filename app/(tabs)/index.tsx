@@ -27,7 +27,6 @@ import { useSync } from '../../src/hooks/useSync';
 import { Colors, radius, spacing, type } from '../../src/theme/theme';
 import { useTheme, useThemedStyles } from '../../src/theme/useTheme';
 
-/** How many rows the Recent card shows. */
 const RECENT_LIMIT = 6;
 
 interface Dash {
@@ -118,7 +117,6 @@ export default function DashboardScreen() {
     Math.max(daysBetween(activeTrip.start_date, todayLocal()) + 1, 0),
     tripDays
   );
-  // Pacing only makes sense once the trip has actually started.
   const expectedPace = budgetPaceNzd(
     budget,
     activeTrip.start_date,
@@ -127,11 +125,7 @@ export default function DashboardScreen() {
   );
   const onTrack = expectedPace === 0 || spent <= expectedPace;
 
-  /**
-   * What the headline number is made of. Cashback comes off it; the conversion
-   * fee is already inside it, so that row reads "included in" rather than as a
-   * subtraction — the fee is money spent, not money coming back.
-   */
+  /** Conversion fees are already inside the headline number, so no minus sign. */
   const breakdownRows = (
     <>
       {hasCashback ? (
@@ -229,10 +223,7 @@ export default function DashboardScreen() {
           {' \u00B7 NZD'}
         </Text>
 
-        {/*
-          * Only a link when there is cashback to go and look at. Fees live on
-          * the expense itself, so a fee-only breakdown has nowhere to send you.
-          */}
+        {/* Opens the Cashback tab, so only a link when there is cashback. */}
         {hasCashback ? (
           <Pressable
             style={styles.spendBreakdown}

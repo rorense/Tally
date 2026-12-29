@@ -5,22 +5,13 @@ import type { Country } from '../db/types';
 
 interface CountriesContextValue {
   countries: Country[];
-  /**
-   * The row for a country code, or null. Backed by a Map, so a list does not
-   * scan the whole table once per rendered row.
-   */
+  /** A Map lookup, so a list does not scan the table once per row. */
   countryFor: (code: string | null | undefined) => Country | null;
 }
 
 const CountriesContext = createContext<CountriesContextValue | null>(null);
 
-/**
- * The country table, read once for the life of the app.
- *
- * Migration 1 seeds it and nothing writes it afterwards, so the five screens
- * that each loaded the whole table on focus were re-reading a constant — and
- * then scanning it linearly for every expense row they drew.
- */
+/** The country table, read once: only migrations write it. */
 export function CountriesProvider({ children }: { children: ReactNode }) {
   const db = useSQLiteContext();
   const [countries, setCountries] = useState<Country[]>([]);

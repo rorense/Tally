@@ -7,21 +7,13 @@ import { spacing } from '../../src/theme/theme';
 import { useTheme } from '../../src/theme/useTheme';
 
 /**
- * Room for a tab's glyph, its label, and the padding the tab itself carries.
- *
- * The bar is a fixed-height box, and the safe area below it is padding inside
- * that box rather than extra height, so whatever the content does not fit into
- * spills over the home indicator instead of pushing the bar taller. React
- * Navigation's stock 49 only just covers a default tab; the glyph and label
- * here are a little larger, and the breathing space above them costs more
- * still, so the bar is measured for what it actually holds.
+ * The bar is a fixed height with the safe area as padding inside it, so content
+ * that does not fit spills over the home indicator. The stock 49 is too short for
+ * this larger glyph and label.
  */
 const tabBarContentHeight = 56;
 
-/**
- * Text glyph icons rather than an icon font: keeps the bundle small and avoids
- * a native dependency for something this simple.
- */
+/** Text glyphs, not an icon font, to avoid a native dependency. */
 function TabIcon({ glyph, color }: { glyph: string; color: ColorValue }) {
   return <Text style={{ color, fontSize: 20 }}>{glyph}</Text>;
 }

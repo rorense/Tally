@@ -9,10 +9,7 @@ import { Colors, radius, spacing, type } from '../theme/theme';
 import { useTheme, useThemedStyles } from '../theme/useTheme';
 import { BottomSheet } from './BottomSheet';
 
-/**
- * Calendar date field. Opens the native date picker; still stores
- * `YYYY-MM-DD` so the rest of the app stays timezone-safe.
- */
+/** Native date picker over a local YYYY-MM-DD string, which keeps it timezone-safe. */
 export function DateField({
   label,
   value,

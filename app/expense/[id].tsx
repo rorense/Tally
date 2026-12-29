@@ -38,11 +38,7 @@ import { useRates } from '../../src/hooks/useRates';
 import { Colors, onFill, radius, spacing, type } from '../../src/theme/theme';
 import { useTheme, useThemedStyles } from '../../src/theme/useTheme';
 
-/**
- * The card is its own switch rather than a fourth chip: a purchase reached
- * through ShopBack and then paid on the card earns from both, and making them
- * one control meant picking which of the two to record.
- */
+/** The card is a separate switch, not a fourth mode: one purchase can earn from both. */
 type ShopbackMode = 'None' | 'Flat' | '%';
 
 const SHOPBACK_MODES = ['None', 'Flat', '%'] as const;
@@ -105,9 +101,7 @@ export default function ExpenseScreen() {
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
   const [paidBy, setPaidBy] = useState<string | null>(null);
-  // Off by default. Cash, NZD spend, and a card that waives the fee all convert
-  // at the mid-market rate, so assuming a fee would quietly overstate the trip
-  // on every purchase that never carried one.
+  // Off by default: cash, NZD spend and fee-free cards convert at mid-market.
   const [feeOn, setFeeOn] = useState(false);
   const [feeValue, setFeeValue] = useState('');
   const [cardOn, setCardOn] = useState(false);
@@ -207,11 +201,7 @@ export default function ExpenseScreen() {
     if (isNew) setPaidBy((current) => current ?? userId);
   }, [isNew, userId]);
 
-  /**
-   * Changing the date re-checks the itinerary. The initial country comes from
-   * the previous expense (or the first matching leg), so logging several
-   * purchases in the same place does not bounce you back to a different country.
-   */
+  /** Changing a new expense's date re-infers the country; opening the form keeps the last one. */
   const applyLegForDate = useCallback(
     async (nextDate: string) => {
       if (!activeTripId || !isValidDate(nextDate)) return;
@@ -251,22 +241,12 @@ export default function ExpenseScreen() {
     setIsPretrip(next);
   }
 
-  /**
-   * Switching the card on fills in its rate from Settings, since it is the same
-   * on every purchase — type over it for the odd category that earns a
-   * different rate. An override already typed here survives being toggled off
-   * and back on.
-   */
+  /** Prefills from Settings; a typed override survives being toggled off and on. */
   function toggleCard(next: boolean) {
     if (next && !cardValue) setCardValue(String(settings.cardCashbackPct));
     setCardOn(next);
   }
 
-  /**
-   * Same prefill as the card switch, for the same reason: the fee is a property
-   * of the card rather than of the purchase, so it comes from Settings and is
-   * only typed over for a transaction charged at a different rate.
-   */
   function toggleFee(next: boolean) {
     if (next && !feeValue) setFeeValue(String(settings.fxFeePct));
     setFeeOn(next);
@@ -275,10 +255,8 @@ export default function ExpenseScreen() {
   const rate = rateFor(currency);
 
   /**
-   * An existing expense keeps the rate it was logged at, so historical totals
-   * never shift. That lock only holds while the currency is unchanged: switching
-   * currency mid-edit means the old rate describes the wrong thing, so fall back
-   * to the current cached rate.
+   * Keep the rate it was logged at, so past totals never shift, but drop it when
+   * the currency changes.
    */
   const keptRate = existing && existing.currency === currency ? existing.rate_to_nzd : null;
   const effectiveRate = keptRate ?? rate?.rate_to_nzd ?? null;
@@ -309,8 +287,6 @@ export default function ExpenseScreen() {
     return convertToNzd(parsedAmount, effectiveRate, feePct ?? 0);
   }, [parsedAmount, effectiveRate, feePct, existing, keptRate, currency]);
 
-  // Taken back off the total rather than multiplied out again, so the figure
-  // shown here is exactly the part of the NZD number above that is fee.
   const feeNzdPreview =
     nzdPreview !== null && parsedAmount !== null && effectiveRate !== null && feePct !== null
       ? fxFeeNzd(nzdPreview, parsedAmount, effectiveRate)
@@ -742,8 +718,6 @@ const createStyles = (c: Colors) =>
       gap: spacing.lg,
       marginBottom: spacing.lg,
     },
-    // Sits under the rate note inside the amount card, where the two switches
-    // in the cards below are stacked against each other instead.
     feeRow: { marginTop: spacing.lg, marginBottom: 0 },
     switchLabel: { ...type.body, color: c.text },
     switchHint: { ...type.caption, color: c.textFaint, marginTop: 2 },

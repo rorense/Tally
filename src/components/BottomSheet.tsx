@@ -52,9 +52,7 @@ export function BottomSheet({
 
   useEffect(() => {
     if (!mounted) return;
-    // Hold the entrance until the sheet has been measured, so it travels
-    // exactly its own height. The wait costs a frame and cannot be seen: at
-    // progress 0 the sheet is off screen at either distance.
+    // Wait for a measured height, so the sheet travels exactly that far.
     if (visible && sheetHeight === 0) return;
 
     Animated.timing(progress, {
@@ -73,8 +71,7 @@ export function BottomSheet({
 
   const translateY = progress.interpolate({
     inputRange: [0, 1],
-    // Any distance past the sheet's own height hides it equally well, so the
-    // window is a safe stand-in until the real measurement arrives.
+    // Until measured, the window height also keeps it off screen.
     outputRange: [sheetHeight || windowHeight, 0],
   });
 

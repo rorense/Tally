@@ -10,11 +10,11 @@ import { TripSwitcherHeader } from './TripSwitcherHeader';
  * in, a tap on the email snippet jumps to Settings for sync / sign-out.
  */
 function AuthHeaderButton() {
-  const { configured, session, email } = useAuth();
+  const { configured, session, awaitingConnection, email } = useAuth();
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
 
-  if (!configured) return null;
+  if (!configured || awaitingConnection) return null;
 
   if (!session) {
     return (

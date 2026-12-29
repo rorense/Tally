@@ -21,13 +21,24 @@ function relativeTime(iso: string | null): string {
  * this says "offline", because the UI reads from SQLite regardless.
  */
 export function SyncBanner() {
-  const { configured, session } = useAuth();
+  const { configured, session, awaitingConnection } = useAuth();
   const { syncing, pending, lastPulledAt, online, onWifi, wifiBlocked, lastError, syncNow } =
     useSyncStatus();
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
 
   if (!configured) return null;
+
+  if (awaitingConnection) {
+    return (
+      <View style={styles.banner}>
+        <View style={[styles.dot, { backgroundColor: colors.warning }]} />
+        <Text style={styles.text}>
+          {`Offline${pending > 0 ? ` \u00B7 ${pending} waiting` : ''}`}
+        </Text>
+      </View>
+    );
+  }
 
   if (!session) {
     return (

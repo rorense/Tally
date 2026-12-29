@@ -9,7 +9,7 @@ import {
   toLocalDate,
 } from './dates.ts';
 import { csvEscape } from './csv.ts';
-import { convertToNzd, fxFeeNzd, parseAmount, round2 } from './money.ts';
+import { convertToNzd, fxFeeNzd, parseAmount, parsePercent, round2 } from './money.ts';
 
 test('toLocalDate reads the calendar day from local clock components', () => {
   // Holds in any timezone the tests happen to run in: 8:30pm on the 14th is
@@ -127,6 +127,15 @@ test('parseAmount accepts the comma decimal separator used across Europe', () =>
   assert.equal(parseAmount('\u20AC 12.50'), 12.5);
   assert.equal(parseAmount(''), null);
   assert.equal(parseAmount('abc'), null);
+});
+
+test('parsePercent reads a lone comma or dot as the decimal point', () => {
+  assert.equal(parsePercent('1.875'), 1.875);
+  assert.equal(parsePercent('1,875'), 1.875);
+  assert.equal(parsePercent('0.8 %'), 0.8);
+  assert.equal(parsePercent('0'), 0);
+  assert.equal(parsePercent(''), null);
+  assert.equal(parsePercent('abc'), null);
 });
 
 test('parseAmount handles European and US thousand separators', () => {

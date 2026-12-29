@@ -10,7 +10,7 @@ import { listMembers } from '../../src/db/repository';
 import type { TripMember } from '../../src/db/types';
 import { buildExport } from '../../src/lib/export';
 import { rateAgeLabel } from '../../src/lib/fx';
-import { parseAmount } from '../../src/lib/money';
+import { parsePercent } from '../../src/lib/money';
 import { seedRehearsalTrip } from '../../src/lib/seed';
 import { useApp } from '../../src/hooks/useApp';
 import { useAuth } from '../../src/hooks/useAuth';
@@ -33,7 +33,7 @@ const SCHEME_LABELS: Record<ThemePreference, string> = {
 export default function SettingsScreen() {
   const db = useSQLiteContext();
   const { activeTrip, trips, setActiveTrip, settings, updateSetting, refresh } = useApp();
-  const { session, email, configured, signOut } = useAuth();
+  const { session, awaitingConnection, userId, email, configured, signOut } = useAuth();
   const {
     rates,
     refresh: refreshRates,
@@ -138,14 +138,14 @@ export default function SettingsScreen() {
   }
 
   function saveFee() {
-    const parsed = parseAmount(fee) ?? 0;
+    const parsed = parsePercent(fee) ?? 0;
     const clamped = Math.min(Math.max(parsed, 0), 15);
     setFee(String(clamped));
     updateSetting('fxFeePct', clamped);
   }
 
   function saveCardCashback() {
-    const parsed = parseAmount(cardCashback) ?? 0;
+    const parsed = parsePercent(cardCashback) ?? 0;
     const clamped = Math.min(Math.max(parsed, 0), 100);
     setCardCashback(String(clamped));
     updateSetting('cardCashbackPct', clamped);
@@ -200,7 +200,7 @@ export default function SettingsScreen() {
             members.map((m) => (
               <Text key={m.id} style={styles.member}>
                 {m.display_name || 'Traveller'}
-                {m.user_id === session?.user.id ? ' (you)' : ''}
+                {m.user_id === userId ? ' (you)' : ''}
               </Text>
             ))
           )}
@@ -286,6 +286,11 @@ export default function SettingsScreen() {
             <View style={{ height: spacing.md }} />
             <Button title="Sign out" variant="secondary" onPress={confirmSignOut} />
           </>
+        ) : awaitingConnection ? (
+          <Caption>
+            You are signed in, but offline. Your changes are safe on this phone and sync once you
+            have a connection.
+          </Caption>
         ) : (
           <>
             <Caption>

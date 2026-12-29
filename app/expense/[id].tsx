@@ -23,7 +23,7 @@ import {
   type TripMember,
 } from '../../src/db/types';
 import { isValidDate, nowIso, todayLocal } from '../../src/lib/dates';
-import { convertToNzd, formatMoney, formatNzd, fxFeeNzd, parseAmount } from '../../src/lib/money';
+import { convertToNzd, formatMoney, formatNzd, fxFeeNzd, parseAmount, parsePercent } from '../../src/lib/money';
 import { isRateStale, rateAgeLabel } from '../../src/lib/fx';
 import {
   cashbackClaims,
@@ -88,6 +88,9 @@ export default function ExpenseScreen() {
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
   const isNew = params.id === 'new';
+  // Effects depend on the id: every sync that pulls rows makes a new trip object,
+  // and reloading on that would wipe a half-typed form.
+  const activeTripId = activeTrip?.id;
 
   const [loaded, setLoaded] = useState(false);
   const [existing, setExisting] = useState<Expense | null>(null);
@@ -111,6 +114,9 @@ export default function ExpenseScreen() {
   const [cardValue, setCardValue] = useState('');
   const [sbMode, setSbMode] = useState<ShopbackMode>('None');
   const [sbValue, setSbValue] = useState('');
+  const [saving, setSaving] = useState(false);
+  // Set at once, unlike state, so a second tap cannot slip in and save twice.
+  const savingRef = useRef(false);
   // Tracks the date we last applied an itinerary leg for, so changing the date
   // re-infers country, but opening a fresh form keeps the last-used country.
   const lastAppliedDate = useRef<string | null>(null);
@@ -127,13 +133,18 @@ export default function ExpenseScreen() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const tripMembers = activeTrip ? await listMembers(db, activeTrip.id) : [];
+      const tripMembers = activeTripId ? await listMembers(db, activeTripId) : [];
       if (cancelled) return;
       setMembers(tripMembers);
 
       if (!isNew) {
         const e = await getExpense(db, params.id);
-        if (cancelled || !e) return;
+        if (cancelled) return;
+        if (!e) {
+          Alert.alert('Expense deleted', 'This expense no longer exists.');
+          router.back();
+          return;
+        }
         setExisting(e);
         setDate(e.local_date);
         // The stored flag, deliberately not `isPretrip`: that helper also reads
@@ -163,10 +174,9 @@ export default function ExpenseScreen() {
         setSbValue(shopback?.value != null ? String(shopback.value) : '');
         lastAppliedDate.current = e.local_date;
       } else {
-        setPaidBy(userId);
         const today = todayLocal();
-        if (activeTrip) {
-          const latest = await getLatestExpense(db, activeTrip.id);
+        if (activeTripId) {
+          const latest = await getLatestExpense(db, activeTripId);
           if (cancelled) return;
           if (latest) {
             setCountryCode(latest.country_code);
@@ -174,7 +184,7 @@ export default function ExpenseScreen() {
             setLegId(latest.leg_id);
             lastAppliedDate.current = today;
           } else {
-            const leg = await findLegForDate(db, activeTrip.id, today);
+            const leg = await findLegForDate(db, activeTripId, today);
             if (cancelled) return;
             if (leg) {
               setLegId(leg.id);
@@ -190,7 +200,12 @@ export default function ExpenseScreen() {
     return () => {
       cancelled = true;
     };
-  }, [db, params.id, isNew, activeTrip, userId]);
+  }, [db, params.id, isNew, activeTripId]);
+
+  // Apart from the load above, so a login renewed mid-entry does not reset the form.
+  useEffect(() => {
+    if (isNew) setPaidBy((current) => current ?? userId);
+  }, [isNew, userId]);
 
   /**
    * Changing the date re-checks the itinerary. The initial country comes from
@@ -199,14 +214,14 @@ export default function ExpenseScreen() {
    */
   const applyLegForDate = useCallback(
     async (nextDate: string) => {
-      if (!activeTrip || !isValidDate(nextDate)) return;
-      const leg = await findLegForDate(db, activeTrip.id, nextDate);
+      if (!activeTripId || !isValidDate(nextDate)) return;
+      const leg = await findLegForDate(db, activeTripId, nextDate);
       if (!leg) return;
       setLegId(leg.id);
       setCountryCode(leg.country_code);
       setCurrency(leg.currency_code);
     },
-    [db, activeTrip]
+    [db, activeTripId]
   );
 
   useEffect(() => {
@@ -268,9 +283,9 @@ export default function ExpenseScreen() {
   const keptRate = existing && existing.currency === currency ? existing.rate_to_nzd : null;
   const effectiveRate = keptRate ?? rate?.rate_to_nzd ?? null;
   const parsedAmount = parseAmount(amount);
-  const parsedCardValue = parseAmount(cardValue);
-  const parsedSbValue = parseAmount(sbValue);
-  const parsedFeeValue = parseAmount(feeValue);
+  const parsedCardValue = parsePercent(cardValue);
+  const parsedSbValue = sbMode === '%' ? parsePercent(sbValue) : parseAmount(sbValue);
+  const parsedFeeValue = parsePercent(feeValue);
   const sbType = shopbackType(sbMode);
 
   /**
@@ -310,6 +325,7 @@ export default function ExpenseScreen() {
   const sbPreview = previewClaim(parsedAmount, sbType, parsedSbValue, effectiveRate);
 
   async function handleSave() {
+    if (savingRef.current) return;
     if (!activeTrip) return Alert.alert('No trip', 'Create a trip first.');
     if (parsedAmount === null || parsedAmount <= 0) {
       return Alert.alert('Amount required', 'Enter how much you spent.');
@@ -407,8 +423,21 @@ export default function ExpenseScreen() {
       ...cashbackFields,
     };
 
-    if (isNew) await createExpense(db, payload);
-    else await updateExpense(db, params.id, payload);
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      if (isNew) await createExpense(db, payload);
+      else await updateExpense(db, params.id, payload);
+    } catch (e) {
+      // Reset only here: after a save the screen is closing, and a tap during
+      // the animation must not save again.
+      savingRef.current = false;
+      setSaving(false);
+      return Alert.alert(
+        'Could not save',
+        e instanceof Error ? e.message : 'Something went wrong. Try again.'
+      );
+    }
 
     refresh();
     router.back();
@@ -461,9 +490,9 @@ export default function ExpenseScreen() {
           <View style={{ flex: 1 }} />
           {nzdPreview !== null ? (
             <Text style={styles.nzd}>{formatNzd(nzdPreview)}</Text>
-          ) : (
+          ) : loaded && effectiveRate === null ? (
             <Text style={styles.nzdMissing}>No rate for {currency}</Text>
-          )}
+          ) : null}
         </View>
 
         {nzdPreview !== null ? (
@@ -667,7 +696,11 @@ export default function ExpenseScreen() {
         </Card>
       ) : null}
 
-      <Button title={isNew ? 'Add expense' : 'Save changes'} onPress={handleSave} />
+      <Button
+        title={isNew ? 'Add expense' : 'Save changes'}
+        onPress={handleSave}
+        loading={saving}
+      />
 
       {!isNew ? (
         <>

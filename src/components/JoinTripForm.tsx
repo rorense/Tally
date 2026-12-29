@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { getTrip } from '../db/repository';
 import { useApp } from '../hooks/useApp';
 import { useAuth } from '../hooks/useAuth';
 import { useSync } from '../hooks/useSync';
@@ -24,7 +25,7 @@ export function JoinTripForm({
   onJoined?: () => void;
 }) {
   const db = useSQLiteContext();
-  const { session } = useAuth();
+  const { session, awaitingConnection } = useAuth();
   const { refresh, setActiveTrip, settings, updateSetting } = useApp();
   const { syncNow } = useSync();
   const styles = useThemedStyles(createStyles);
@@ -72,9 +73,16 @@ export function JoinTripForm({
       await requestFullPull(db);
 
       // Pull the trip and its expenses down before showing it.
-      await syncNow('manual');
+      const result = await syncNow('manual');
       if (typeof data === 'string') await setActiveTrip(data);
       refresh();
+      if (typeof data === 'string' && !(await getTrip(db, data))) {
+        return setError(
+          `You have joined, but the trip has not downloaded yet${
+            result.error ? ` (${result.error})` : ''
+          }. Tap Sync now in Settings when you have a connection.`
+        );
+      }
       onJoined?.();
       router.replace('/(tabs)');
     } catch (e) {
@@ -105,7 +113,9 @@ export function JoinTripForm({
 
       {error ? <Text style={styles.error}>{error}</Text> : null}
 
-      {!session ? (
+      {awaitingConnection ? (
+        <Text style={styles.error}>Joining a trip needs a connection.</Text>
+      ) : !session ? (
         <>
           <Button title="Sign in first" onPress={() => router.push('/sign-in')} />
           <View style={{ height: spacing.md }} />

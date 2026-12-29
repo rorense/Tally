@@ -1,7 +1,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { COUNTRY_SEED } from './countries';
 
-const DATABASE_VERSION = 8;
+const DATABASE_VERSION = 9;
 
 interface Migration {
   /** The `user_version` the database carries once this step has committed. */
@@ -233,6 +233,13 @@ const MIGRATIONS: Migration[] = [
      */
     up: async (db) => {
       await db.execAsync(`ALTER TABLE expenses ADD COLUMN fx_fee_pct REAL`);
+    },
+  },
+  {
+    to: 9,
+    // Bulgaria joined the euro on 1 January 2026.
+    up: async (db) => {
+      await db.execAsync(`UPDATE countries SET currency_code = 'EUR' WHERE country_code = 'BG'`);
     },
   },
 ];

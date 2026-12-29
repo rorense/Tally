@@ -175,7 +175,7 @@ On the TestFlight route instead: add them in App Store Connect → **Users and A
 
 The schema lives in [`supabase/schema.sql`](supabase/schema.sql) and it is the only file to run. It is idempotent, so it is both the initial setup and the migration — re-run the whole thing after pulling schema changes.
 
-Nothing in the app breaks if you forget, which is the trap: the client stays backward compatible and simply runs without the newer server-side guarantees. Row Level Security, the `updated_at` triggers, and the join-code collision handling only exist once it has been run.
+Run it before shipping a build or update that adds a synced column. The phone pushes every column it has, so one that Postgres lacks makes every push of that table fail until the file is run; the rows stay on the phone and retry. Row Level Security, the `updated_at` triggers, and the join-code collision handling also exist only once it has been run.
 
 ## Pre-trip checklist
 

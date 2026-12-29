@@ -23,6 +23,7 @@ import type {
   TripMember,
   TripType,
 } from './types';
+import { runWrite, writeTransaction } from './writeQueue';
 
 function newId(): string {
   return Crypto.randomUUID();
@@ -77,7 +78,8 @@ export async function createTrip(db: SQLiteDatabase, input: TripInput): Promise<
     ...input,
     ...t,
   };
-  await db.runAsync(
+  await runWrite(
+    db,
     `INSERT INTO trips (id, name, start_date, end_date, total_budget_nzd, join_code, trip_type, updated_at, deleted_at, dirty)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, 1)`,
     trip.id,
@@ -94,7 +96,8 @@ export async function createTrip(db: SQLiteDatabase, input: TripInput): Promise<
 
 export async function updateTrip(db: SQLiteDatabase, id: string, input: TripInput) {
   const t = touch();
-  await db.runAsync(
+  await runWrite(
+    db,
     `UPDATE trips SET name = ?, start_date = ?, end_date = ?, total_budget_nzd = ?,
      trip_type = ?, updated_at = ?, dirty = 1 WHERE id = ?`,
     input.name,
@@ -140,7 +143,7 @@ export async function syncSingleCountryLeg(
  */
 export async function deleteTrip(db: SQLiteDatabase, id: string) {
   const t = touch();
-  await db.withTransactionAsync(async () => {
+  await writeTransaction(db, async () => {
     // Membership is deliberately left intact. RLS scopes every other table
     // through trip_members, so revoking your own membership here would lock the
     // sync engine out of pushing the very deletion it is trying to send.
@@ -201,7 +204,8 @@ export async function upsertLeg(
 ) {
   const t = touch();
   const id = leg.id ?? newId();
-  await db.runAsync(
+  await runWrite(
+    db,
     `INSERT INTO trip_legs (id, trip_id, country_code, currency_code, start_date, end_date, updated_at, deleted_at, dirty)
      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1)
      ON CONFLICT(id) DO UPDATE SET country_code = excluded.country_code,
@@ -220,7 +224,8 @@ export async function upsertLeg(
 
 export async function deleteLeg(db: SQLiteDatabase, id: string) {
   const t = touch();
-  await db.runAsync(
+  await runWrite(
+    db,
     'UPDATE trip_legs SET deleted_at = ?, updated_at = ?, dirty = 1 WHERE id = ?',
     t.updated_at,
     t.updated_at,
@@ -253,7 +258,8 @@ export async function setCategoryBudget(
     category
   );
   if (existing) {
-    await db.runAsync(
+    await runWrite(
+      db,
       `UPDATE category_budgets SET budget_nzd = ?, deleted_at = NULL, updated_at = ?, dirty = 1
        WHERE id = ?`,
       amount,
@@ -263,7 +269,8 @@ export async function setCategoryBudget(
     return existing.id;
   }
   const id = newId();
-  await db.runAsync(
+  await runWrite(
+    db,
     `INSERT INTO category_budgets (id, trip_id, category, budget_nzd, updated_at, deleted_at, dirty)
      VALUES (?, ?, ?, ?, ?, NULL, 1)`,
     id,
@@ -295,7 +302,8 @@ export async function upsertMember(
     member.user_id
   );
   if (existing) {
-    await db.runAsync(
+    await runWrite(
+      db,
       `UPDATE trip_members SET display_name = ?, deleted_at = NULL, updated_at = ?, dirty = 1
        WHERE id = ?`,
       member.display_name,
@@ -305,7 +313,8 @@ export async function upsertMember(
     return existing.id;
   }
   const id = member.id ?? newId();
-  await db.runAsync(
+  await runWrite(
+    db,
     `INSERT INTO trip_members (id, trip_id, user_id, display_name, updated_at, deleted_at, dirty)
      VALUES (?, ?, ?, ?, ?, NULL, 1)`,
     id,
@@ -351,15 +360,14 @@ export async function listExpenses(
     where.push('local_date <= ?');
     params.push(filter.to);
   }
-  if (filter.search) {
-    where.push('LOWER(description) LIKE ?');
-    params.push(`%${filter.search.toLowerCase()}%`);
-  }
-
-  return db.getAllAsync<Expense>(
+  const rows = await db.getAllAsync<Expense>(
     `SELECT * FROM expenses WHERE ${where.join(' AND ')} ORDER BY local_date DESC, spent_at DESC`,
     params
   );
+
+  // Matched here because SQLite's LOWER() leaves accented capitals alone.
+  const search = filter.search?.toLowerCase();
+  return search ? rows.filter((e) => e.description.toLowerCase().includes(search)) : rows;
 }
 
 /**
@@ -409,13 +417,16 @@ export async function listRecentExpenses(
   );
 }
 
-/** Most recently logged expense on a trip. Used to sticky-default country on the next entry. */
+/**
+ * The newest trip-day expense, whose country the next entry starts from. Pretrip
+ * rows are skipped: they are always filed under New Zealand.
+ */
 export async function getLatestExpense(
   db: SQLiteDatabase,
   tripId: string
 ): Promise<Expense | null> {
   return db.getFirstAsync<Expense>(
-    `SELECT * FROM expenses WHERE trip_id = ? AND deleted_at IS NULL
+    `SELECT * FROM expenses WHERE trip_id = ? AND deleted_at IS NULL AND is_pretrip = 0
      ORDER BY local_date DESC, spent_at DESC LIMIT 1`,
     tripId
   );
@@ -426,7 +437,8 @@ export type ExpenseInput = Omit<Expense, keyof import('./types').SyncColumns | '
 export async function createExpense(db: SQLiteDatabase, input: ExpenseInput): Promise<string> {
   const t = touch();
   const id = newId();
-  await db.runAsync(
+  await runWrite(
+    db,
     `INSERT INTO expenses (id, trip_id, leg_id, country_code, category, description, amount,
       currency, rate_to_nzd, amount_nzd, spent_at, local_date, is_pretrip, paid_by,
       shopback_type, shopback_value, shopback_amount, shopback_amount_nzd, shopback_status,
@@ -466,7 +478,8 @@ export async function createExpense(db: SQLiteDatabase, input: ExpenseInput): Pr
 
 export async function updateExpense(db: SQLiteDatabase, id: string, input: ExpenseInput) {
   const t = touch();
-  await db.runAsync(
+  await runWrite(
+    db,
     `UPDATE expenses SET trip_id = ?, leg_id = ?, country_code = ?, category = ?, description = ?,
       amount = ?, currency = ?, rate_to_nzd = ?, amount_nzd = ?, spent_at = ?, local_date = ?,
       is_pretrip = ?, paid_by = ?, shopback_type = ?, shopback_value = ?, shopback_amount = ?,
@@ -528,7 +541,8 @@ export async function updateCashbackStatus(
     source === 'card' && (row?.card_value != null || row?.card_amount_nzd != null);
 
   if (inCardColumns) {
-    await db.runAsync(
+    await runWrite(
+      db,
       `UPDATE expenses SET card_status = ?, card_confirmed_at = ?,
         updated_at = ?, dirty = 1 WHERE id = ?`,
       status,
@@ -539,7 +553,8 @@ export async function updateCashbackStatus(
     return;
   }
 
-  await db.runAsync(
+  await runWrite(
+    db,
     `UPDATE expenses SET shopback_status = ?, shopback_confirmed_at = ?,
       updated_at = ?, dirty = 1 WHERE id = ?`,
     status,
@@ -649,7 +664,8 @@ export async function cashbackByCategory(
 
 export async function deleteExpense(db: SQLiteDatabase, id: string) {
   const t = touch();
-  await db.runAsync(
+  await runWrite(
+    db,
     'UPDATE expenses SET deleted_at = ?, updated_at = ?, dirty = 1 WHERE id = ?',
     t.updated_at,
     t.updated_at,
@@ -800,7 +816,7 @@ export async function listFxRates(db: SQLiteDatabase): Promise<FxRate[]> {
 
 export async function saveFxRates(db: SQLiteDatabase, rates: Record<string, number>) {
   const fetchedAt = nowIso();
-  await db.withTransactionAsync(async () => {
+  await writeTransaction(db, async () => {
     for (const [currency, rate] of Object.entries(rates)) {
       await db.runAsync(
         `INSERT INTO fx_rates (currency, rate_to_nzd, fetched_at) VALUES (?, ?, ?)
@@ -825,7 +841,8 @@ export async function getSetting(db: SQLiteDatabase, key: string): Promise<strin
 }
 
 export async function setSetting(db: SQLiteDatabase, key: string, value: string) {
-  await db.runAsync(
+  await runWrite(
+    db,
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     key,
@@ -842,7 +859,8 @@ export async function getSyncState(db: SQLiteDatabase, key: string): Promise<str
 }
 
 export async function setSyncState(db: SQLiteDatabase, key: string, value: string) {
-  await db.runAsync(
+  await runWrite(
+    db,
     `INSERT INTO sync_state (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
     key,

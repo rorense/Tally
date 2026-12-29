@@ -5,7 +5,7 @@ import { csvEscape } from './csv';
 import { fxFeeNzd, round2 } from './money';
 import { cashbackClaims, confirmedCashbackNzd, netExpenseNzd } from './cashback';
 import { isPretrip } from './pretrip';
-import { buildXlsx, type Sheet } from './xlsx';
+import { buildXlsx, type CellValue, type Sheet } from './xlsx';
 
 export interface ExportData {
   csv: string;
@@ -80,11 +80,11 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
 
   // Stacked beside the ledger, matching the hand workbook: FX table, trip
   // total, then per-category spends (and budgets when set).
-  const sidePanel: (string | number)[][] = [];
+  const sidePanel: CellValue[][] = [];
   for (const [currency, rate] of [...rateByCurrency.entries()].sort(([a], [b]) =>
     a.localeCompare(b)
   )) {
-    sidePanel.push([currency, rate]);
+    sidePanel.push([currency, { rate }]);
   }
   sidePanel.push(['', '']);
   sidePanel.push(['Total (net cashback)', total]);
@@ -141,16 +141,8 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
       card?.status ?? '',
       round2(netExpenseNzd(e)),
       isFirstOfDay ? round2(dayTotals.get(key) ?? 0) : '',
+      e.rate_to_nzd,
     ]);
-  }
-
-  const emptyLedger = Array<string>(17).fill('');
-  const rowCount = Math.max(ledgerRows.length, sidePanel.length);
-  const sheetRows: (string | number)[][] = [];
-  for (let i = 0; i < rowCount; i++) {
-    const ledger = ledgerRows[i] ?? emptyLedger;
-    const side = sidePanel[i] ?? ['', ''];
-    sheetRows.push([...ledger, side[0], side[1]]);
   }
 
   const csvHeaders = [
@@ -171,7 +163,18 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
     'Card Status',
     'Net NZD',
     'Day Total',
+    'Rate to NZD',
   ];
+
+  const emptyLedger = Array<string>(csvHeaders.length).fill('');
+  const rowCount = Math.max(ledgerRows.length, sidePanel.length);
+  const sheetRows: CellValue[][] = [];
+  for (let i = 0; i < rowCount; i++) {
+    const ledger = ledgerRows[i] ?? emptyLedger;
+    const side = sidePanel[i] ?? ['', ''];
+    sheetRows.push([...ledger, side[0], side[1]]);
+  }
+
   const csv = [
     csvHeaders.join(','),
     ...ledgerRows.map((r) => r.map(csvEscape).join(',')),
@@ -197,6 +200,7 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
       { header: 'Card Status', width: 12 },
       { header: 'Net NZD', width: 12, format: 'money' },
       { header: 'Day Total', width: 12, format: 'money' },
+      { header: 'Rate to NZD', width: 12, format: 'rate' },
       { header: 'Currency Conversion (1 unit equals NZD)', width: 42 },
       { header: '', width: 14, format: 'money' },
     ],

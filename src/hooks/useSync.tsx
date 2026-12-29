@@ -39,8 +39,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [lastError, setLastError] = useState<string | null>(null);
   const [net, setNet] = useState<NetInfoState | null>(null);
 
-  // Guards against overlapping passes when several triggers fire at once.
-  const inFlight = useRef(false);
+  // The pass under way, if any. Two at once would push the same rows twice.
+  const running = useRef<Promise<SyncResult> | null>(null);
   const wifiOnly = settings.wifiOnlySync;
 
   const online = net?.isConnected === true;
@@ -63,7 +63,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   const syncNow = useCallback(
     async (trigger: SyncTrigger) => {
-      if (!isSyncConfigured || !session || inFlight.current) {
+      if (!isSyncConfigured || !session || (trigger !== 'manual' && running.current)) {
         return { ok: false, pushed: 0, pulled: 0, error: !session ? 'Not signed in' : undefined };
       }
 
@@ -75,11 +75,16 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         if (wifiOnly && state.type !== 'wifi') {
           return { ok: false, pushed: 0, pulled: 0, error: 'Waiting for wifi' };
         }
+        // Another trigger may have started a pass while NetInfo was answering.
+        if (running.current) return { ok: false, pushed: 0, pulled: 0 };
       }
 
-      inFlight.current = true;
-      setSyncing(true);
-      try {
+      // A manual sync waits its turn instead of being dropped: joining a trip
+      // needs a pass that starts after the join.
+      while (running.current) await running.current.catch(() => {});
+
+      const pass = async () => {
+        setSyncing(true);
         const result = await runSync(db, settings.displayName);
         setLastError(result.ok ? null : (result.error ?? 'Sync failed'));
         if (!result.ok && result.error) {
@@ -90,10 +95,12 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         // arrived rather than holding it back behind the error.
         if (result.pulled > 0) refresh();
         return result;
-      } finally {
-        inFlight.current = false;
+      };
+      running.current = pass().finally(() => {
+        running.current = null;
         setSyncing(false);
-      }
+      });
+      return running.current;
     },
     [db, session, wifiOnly, settings.displayName, refreshStatus, refresh]
   );

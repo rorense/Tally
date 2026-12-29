@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CountryPicker } from '../../src/components/CountryPicker';
 import { DateField } from '../../src/components/DateField';
@@ -52,6 +52,8 @@ export default function TripEditScreen() {
   const [singleCountry, setSingleCountry] = useState<string | null>(null);
   const [legs, setLegs] = useState<TripLeg[]>([]);
   const [categoryBudgets, setCategoryBudgets] = useState<Record<string, string>>({});
+  // What the budgets were when this screen opened, to save only the edited ones.
+  const loadedBudgets = useRef<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -69,6 +71,7 @@ export default function TripEditScreen() {
     if (trip.trip_type === 'single') setSingleCountry(tripLegs[0]?.country_code ?? null);
 
     const cbs = await listCategoryBudgets(db, tripId);
+    loadedBudgets.current = Object.fromEntries(cbs.map((c) => [c.category, c.budget_nzd]));
     setCategoryBudgets(
       Object.fromEntries(cbs.map((c) => [c.category, c.budget_nzd ? String(c.budget_nzd) : '']))
     );
@@ -77,6 +80,20 @@ export default function TripEditScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /** One country keeps only the first leg, so ask before the rest are deleted. */
+  function confirmDropLegs(count: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      Alert.alert(
+        'Remove itinerary legs?',
+        `A one-country trip has a single leg. Saving deletes the other ${count} on every device. Expenses are kept.`,
+        [
+          { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+          { text: 'Remove and save', style: 'destructive', onPress: () => resolve(true) },
+        ]
+      );
+    });
+  }
 
   async function handleSave() {
     if (!name.trim()) return Alert.alert('Name required', 'Give the trip a name.');
@@ -89,6 +106,9 @@ export default function TripEditScreen() {
     }
     if (tripType === 'single' && !singleCountry) {
       return Alert.alert('Country required', 'Pick the country you are visiting.');
+    }
+    if (tripType === 'single' && legs.length > 1 && !(await confirmDropLegs(legs.length - 1))) {
+      return;
     }
 
     setSaving(true);
@@ -118,6 +138,8 @@ export default function TripEditScreen() {
       for (const cat of CATEGORIES) {
         const raw = categoryBudgets[cat];
         const amount = raw ? (parseAmount(raw) ?? 0) : 0;
+        // Writing an untouched budget would overwrite a change your partner made.
+        if (amount === (loadedBudgets.current[cat] ?? 0)) continue;
         await setCategoryBudget(db, id!, cat, amount);
       }
 

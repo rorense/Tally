@@ -82,7 +82,7 @@ npm install -g eas-cli
 Most changes need no build at all — `expo-updates` carries JavaScript to installed apps over the air:
 
 ```bash
-eas update --branch trip --message "what changed"
+eas update --branch trip --environment production --message "what changed"
 ```
 
 When a dependency or `app.json` did change, build. Profiles live in [`eas.json`](eas.json):

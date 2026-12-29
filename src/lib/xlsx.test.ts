@@ -127,3 +127,11 @@ test('the file starts with the ZIP magic number', () => {
   assert.equal(bytes[0], 0x50);
   assert.equal(bytes[1], 0x4b);
 });
+
+test('exchange rates keep more than two decimals, even in a money column', () => {
+  const { text } = open([
+    { name: 'Rates', columns: [{ header: 'Rate', width: 12, format: 'money' }], rows: [[{ rate: 0.0047 }]] },
+  ]);
+  assert.match(text('xl/worksheets/sheet1.xml'), /<c r="A2" s="3"><v>0\.0047<\/v>/);
+  assert.match(text('xl/styles.xml'), /numFmtId="165" formatCode="0\.0000##"/);
+});

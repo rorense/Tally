@@ -1,7 +1,7 @@
 /**
  * Seed data for the `countries` table. Europe is not one currency and eurozone
- * membership changes over time, so this is only the starting point: the table is
- * editable in-app and the currency stays overridable on any individual expense.
+ * membership changes over time, so the currency stays overridable on any
+ * individual expense. A change here reaches installed phones only by migration.
  */
 export const COUNTRY_SEED: { code: string; name: string; currency: string }[] = [
   { code: 'AT', name: 'Austria', currency: 'EUR' },
@@ -24,7 +24,7 @@ export const COUNTRY_SEED: { code: string; name: string; currency: string }[] = 
   { code: 'SK', name: 'Slovakia', currency: 'EUR' },
   { code: 'SI', name: 'Slovenia', currency: 'EUR' },
   { code: 'ES', name: 'Spain', currency: 'EUR' },
-  { code: 'BG', name: 'Bulgaria', currency: 'BGN' },
+  { code: 'BG', name: 'Bulgaria', currency: 'EUR' },
   { code: 'CZ', name: 'Czechia', currency: 'CZK' },
   { code: 'DK', name: 'Denmark', currency: 'DKK' },
   { code: 'HU', name: 'Hungary', currency: 'HUF' },

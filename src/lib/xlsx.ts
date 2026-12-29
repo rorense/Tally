@@ -12,13 +12,18 @@ import { zipSync, strToU8 } from 'fflate';
  * Strings are written inline, which avoids a shared string table entirely.
  */
 
-export type CellValue = string | number | null | undefined;
+/** An exchange rate in a column of money, where two decimals show a forint as 0.00. */
+export interface RateCell {
+  rate: number;
+}
+
+export type CellValue = string | number | RateCell | null | undefined;
 
 export interface SheetColumn {
   header: string;
   width?: number;
   /** Numbers render with two decimals; dates as YYYY-MM-DD text. */
-  format?: 'text' | 'number' | 'money';
+  format?: 'text' | 'number' | 'money' | 'rate';
 }
 
 export interface Sheet {
@@ -59,8 +64,10 @@ function safeSheetName(name: string, fallback: string): string {
 const STYLE_DEFAULT = 0;
 const STYLE_HEADER = 1;
 const STYLE_MONEY = 2;
+const STYLE_RATE = 3;
 
 function cellXml(ref: string, value: CellValue, styleIndex: number): string {
+  if (value !== null && typeof value === 'object') return cellXml(ref, value.rate, STYLE_RATE);
   if (value === null || value === undefined || value === '') {
     return styleIndex === STYLE_DEFAULT ? '' : `<c r="${ref}" s="${styleIndex}"/>`;
   }
@@ -90,7 +97,12 @@ function sheetXml(sheet: Sheet): string {
       const rowNumber = r + 2;
       const cells = sheet.columns
         .map((col, i) => {
-          const style = col.format === 'money' ? STYLE_MONEY : STYLE_DEFAULT;
+          const style =
+            col.format === 'money'
+              ? STYLE_MONEY
+              : col.format === 'rate'
+                ? STYLE_RATE
+                : STYLE_DEFAULT;
           return cellXml(`${columnName(i)}${rowNumber}`, row[i], style);
         })
         .join('');
@@ -114,7 +126,7 @@ function sheetXml(sheet: Sheet): string {
 
 const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>
+<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00"/><numFmt numFmtId="165" formatCode="0.0000##"/></numFmts>
 <fonts count="2">
 <font><sz val="11"/><name val="Calibri"/></font>
 <font><b/><sz val="11"/><name val="Calibri"/></font>
@@ -126,10 +138,11 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </fills>
 <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="3">
+<cellXfs count="4">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
 <xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
+<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;

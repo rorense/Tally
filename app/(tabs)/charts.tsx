@@ -155,8 +155,8 @@ export default function ChartsScreen() {
   const maxFeeSide = Math.max(fees.with_fee_nzd, fees.without_fee_nzd, 1);
   // The rate actually paid, which is the per-expense rate only while every
   // charged purchase used the same one.
-  const effectiveFeeRate =
-    fees.with_fee_nzd > 0 ? round2((fees.fees_nzd / fees.with_fee_nzd) * 100) : 0;
+  const preFeeNzd = fees.with_fee_nzd - fees.fees_nzd;
+  const effectiveFeeRate = preFeeNzd > 0 ? round2((fees.fees_nzd / preFeeNzd) * 100) : 0;
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
@@ -291,7 +291,7 @@ export default function ChartsScreen() {
         <Card>
           <Text style={styles.title}>Conversion fees</Text>
           <Text style={styles.subtitle}>
-            {`${formatNzd(fees.fees_nzd)} paid · ${effectiveFeeRate}% of the spend that carried one`}
+            {`${formatNzd(fees.fees_nzd)} paid · ${effectiveFeeRate}% on top of the spend that carried one`}
           </Text>
           <View style={{ height: spacing.md }} />
           <View style={styles.countryRow}>

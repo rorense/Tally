@@ -12,6 +12,7 @@ import {
   listRecentExpenses,
   cashbackSummary,
   spentByCategory,
+  pretripSpentNzd,
   spentOnDay,
   totalSpentNzd,
 } from '../../src/db/repository';
@@ -32,6 +33,7 @@ const RECENT_LIMIT = 6;
 interface Dash {
   total: number;
   today: number;
+  pretrip: number;
   byCategory: { category: Category; total: number }[];
   budgets: Record<string, number>;
   recent: Expense[];
@@ -55,10 +57,11 @@ export default function DashboardScreen() {
     if (!activeTrip) return setData(null);
     const today = todayLocal();
 
-    const [total, today_, byCategory, budgetRows, recent, leg, cashback, fees] =
+    const [total, today_, pretrip, byCategory, budgetRows, recent, leg, cashback, fees] =
       await Promise.all([
         totalSpentNzd(db, activeTrip.id),
         spentOnDay(db, activeTrip.id, today, activeTrip.start_date),
+        pretripSpentNzd(db, activeTrip.id, activeTrip.start_date),
         spentByCategory(db, activeTrip.id),
         listCategoryBudgets(db, activeTrip.id),
         listRecentExpenses(db, activeTrip.id, RECENT_LIMIT),
@@ -72,6 +75,7 @@ export default function DashboardScreen() {
     setData({
       total,
       today: today_,
+      pretrip,
       byCategory,
       budgets: Object.fromEntries(budgetRows.map((b) => [b.category, b.budget_nzd])),
       recent,
@@ -270,7 +274,8 @@ export default function DashboardScreen() {
         </View>
         <View style={styles.tile}>
           <Text style={styles.tileValue}>
-            {elapsed > 0 ? formatNzdCompact(spent / elapsed) : formatNzdCompact(0)}
+            {/* Trip days only, like Today: flights booked beforehand are not daily spending. */}
+            {formatNzdCompact(elapsed > 0 ? (spent - (data?.pretrip ?? 0)) / elapsed : 0)}
           </Text>
           <Text style={styles.tileLabel}>Daily average</Text>
         </View>

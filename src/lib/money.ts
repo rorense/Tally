@@ -94,6 +94,17 @@ function looksLikeThousandsGroup(cleaned: string, index: number): boolean {
   return head.length > 0 && !head.startsWith('0');
 }
 
+/**
+ * A percentage, where a lone comma or dot is always the decimal point.
+ * `parseAmount` would read `1.875` as one thousand eight hundred and seventy-five.
+ */
+export function parsePercent(input: string): number | null {
+  const cleaned = input.replace(/[%\s]/g, '').replace(',', '.');
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
 /** Tolerant of European number formats: `12,50`, `1.234,56`, and `1,234.56`. */
 export function parseAmount(input: string): number | null {
   let cleaned = input.replace(/[^0-9.,-]/g, '');

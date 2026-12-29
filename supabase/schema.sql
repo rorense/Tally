@@ -457,7 +457,8 @@ create policy members_insert_self on public.trip_members
 create policy members_update_self on public.trip_members
   for update to authenticated
   using (user_id = (select auth.uid()))
-  with check (user_id = (select auth.uid()));
+  -- Without the trip check, a member could point their own row at another trip.
+  with check (user_id = (select auth.uid()) and private.is_trip_member(trip_id));
 
 create policy members_delete_self on public.trip_members
   for delete to authenticated

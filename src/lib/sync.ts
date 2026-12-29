@@ -1,5 +1,8 @@
+import { randomUUID } from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { getSyncState, setSyncState, upsertMember } from '../db/repository';
+import { queueWrite, runWrite, writeTransaction } from '../db/writeQueue';
 import { SETTING_KEYS } from './settings';
 import { supabase } from './supabase';
 import {
@@ -205,7 +208,7 @@ async function pushTable(
       if (stamped.join_code && stamped.join_code !== row.join_code) {
         extra.join_code = stamped.join_code;
       }
-      await stampPushedRow(db, table, row, stamped.updated_at ?? null, extra);
+      await queueWrite(() => stampPushedRow(db, table, row, stamped.updated_at ?? null, extra));
       pushedTrips += 1;
     }
     if (tripProblem) throw new Error(tripProblem);
@@ -232,7 +235,7 @@ async function pushTable(
   // a first push. Every stamp is guarded on `updated_at`, and the server copy
   // is already written, so a rollback only leaves rows dirty for the next pass.
   let pushed = 0;
-  await db.withTransactionAsync(async () => {
+  await writeTransaction(db, async () => {
     for (const row of dirtyRows) {
       const remote = serverRows.get(matchKey(row, naturalKey));
       if (!remote) continue;
@@ -262,7 +265,7 @@ async function applyRemoteRows(
   const localColumns = await columnsOf(db, table);
   const naturalKey = NATURAL_KEYS[table];
 
-  await db.withTransactionAsync(async () => {
+  await writeTransaction(db, async () => {
     for (const remote of rows) {
       const row = normaliseForSqlite(remote);
 
@@ -326,19 +329,20 @@ async function pullTable(
   if (!supabase) return 0;
 
   let pulled = 0;
-  let from = 0;
+  let lastId: string | null = null;
 
   for (;;) {
     let query = supabase
       .from(table)
       .select('*')
-      // A total order is what makes paging safe. Ordering on `updated_at` alone
-      // leaves rows sharing a timestamp free to swap places between requests,
-      // which drops some and repeats others; `id` breaks every remaining tie.
-      .order('updated_at', { ascending: true })
+      // Paged by `id` because it never changes. By `updated_at`, a row edited
+      // between two requests shifts the rest up and one is never fetched. A row
+      // that lands behind the cursor is stamped after this pass began, so the
+      // next pass gets it.
       .order('id', { ascending: true })
-      .range(from, from + PULL_PAGE_SIZE - 1);
+      .limit(PULL_PAGE_SIZE);
     if (since) query = query.gt('updated_at', since);
+    if (lastId) query = query.gt('id', lastId);
 
     const { data, error } = await query;
     if (error) throw new Error(`pull ${table}: ${error.message}`);
@@ -353,10 +357,9 @@ async function pullTable(
 
     await applyRemoteRows(db, table, data as Record<string, unknown>[]);
     pulled += data.length;
-    // Advanced by what actually arrived rather than by the page size, so a
-    // project configured with a lower `max-rows` than we ask for still walks
-    // the whole table instead of stopping after the first short page.
-    from += data.length;
+    // Stops on an empty page, not a short one: the project's `max-rows` may be
+    // lower than the page size asked for.
+    lastId = data[data.length - 1].id as string;
   }
 
   return pulled;
@@ -419,6 +422,11 @@ async function resetWatermarkOnAccountChange(
   await setSyncState(db, LAST_USER_KEY, userId);
 }
 
+/** Whose data this phone holds, readable without a connection. */
+export async function getLastUserId(db: SQLiteDatabase): Promise<string | null> {
+  return (await getSyncState(db, LAST_USER_KEY)) || null;
+}
+
 /** The database's own clock, or null when the RPC cannot be reached. */
 async function serverNow(): Promise<string | null> {
   if (!supabase) return null;
@@ -434,10 +442,15 @@ async function serverNow(): Promise<string | null> {
 export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<SyncResult> {
   if (!supabase) return { ok: false, pushed: 0, pulled: 0, error: 'Sync not configured' };
 
-  const { data: sessionData } = await supabase.auth.getSession();
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
   const session = sessionData.session;
   if (!session) {
-    return { ok: false, pushed: 0, pulled: 0, error: 'Not signed in' };
+    // An expired login that could not be renewed offline is still a login.
+    // Calling it signed out invites a sign-out, which erases unsynced work.
+    const error = isAuthRetryableFetchError(sessionError)
+      ? 'Could not reach the server. Your changes are safe on this phone and will sync later.'
+      : 'Not signed in';
+    return { ok: false, pushed: 0, pulled: 0, error };
   }
 
   let pushed = 0;
@@ -460,8 +473,8 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
       }
     }
 
-    const fullPull = (await getSyncState(db, FULL_PULL_KEY)) === '1';
-    const since = fullPull ? null : await getSyncState(db, LAST_PULLED_KEY);
+    const fullPullRequest = await getSyncState(db, FULL_PULL_KEY);
+    const since = fullPullRequest ? null : await getSyncState(db, LAST_PULLED_KEY);
     const startedAt = await serverNow();
 
     for (const table of SYNCED_TABLES) {
@@ -486,7 +499,16 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
     // loses nothing.
     if (startedAt) {
       await setSyncState(db, LAST_PULLED_KEY, startedAt);
-      if (fullPull) await setSyncState(db, FULL_PULL_KEY, '');
+      // Only the request this pass answered. A trip joined since then has
+      // stored a new one, which the next pass still has to act on.
+      if (fullPullRequest) {
+        await runWrite(
+          db,
+          `UPDATE sync_state SET value = '' WHERE key = ? AND value = ?`,
+          FULL_PULL_KEY,
+          fullPullRequest
+        );
+      }
     } else {
       problems.push('Could not read the server clock, so the next sync will re-check everything.');
     }
@@ -523,14 +545,14 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
  * so before getting here.
  */
 export async function clearAccountData(db: SQLiteDatabase): Promise<void> {
-  await db.withExclusiveTransactionAsync(async (txn) => {
+  await writeTransaction(db, async () => {
     // Children first. Nothing here declares a foreign key, but the order costs
     // nothing and keeps the intent legible.
     for (const table of [...SYNCED_TABLES].reverse()) {
-      await txn.runAsync(`DELETE FROM ${table}`);
+      await db.runAsync(`DELETE FROM ${table}`);
     }
-    await txn.runAsync('DELETE FROM sync_state');
-    await txn.runAsync(
+    await db.runAsync('DELETE FROM sync_state');
+    await db.runAsync(
       'DELETE FROM settings WHERE key IN (?, ?)',
       SETTING_KEYS.activeTripId,
       SETTING_KEYS.displayName
@@ -563,11 +585,10 @@ export async function getLastPulledAt(db: SQLiteDatabase): Promise<string | null
  * incremental pull skips the trip's legs, budgets and expenses for good and the
  * new member is left looking at an empty budget.
  *
- * It is a stored flag rather than a cleared watermark because a pass already in
- * flight is about to write a fresh watermark of its own, which would swallow
- * the request. The flag survives that and is only cleared by a pull that
- * actually ran without one.
+ * It is stored apart from the watermark because a pass already in flight is
+ * about to write a fresh one. Each request is unique, so a full pull already in
+ * flight cannot clear a request made after it started.
  */
 export async function requestFullPull(db: SQLiteDatabase): Promise<void> {
-  await setSyncState(db, FULL_PULL_KEY, '1');
+  await setSyncState(db, FULL_PULL_KEY, randomUUID());
 }

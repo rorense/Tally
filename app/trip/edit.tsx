@@ -18,32 +18,24 @@ import {
   updateTrip,
   upsertLeg,
 } from '../../src/db/repository';
-import {
-  CATEGORIES,
-  type Category,
-  type TripLeg,
-  type TripType,
-} from '../../src/db/types';
-import { formatShortDate, isValidDate, todayLocal } from '../../src/lib/dates';
+import { COUNTRIES, countryFor } from '../../src/db/countries';
+import { CATEGORIES, type TripLeg, type TripType } from '../../src/db/types';
+import { formatShortDate, todayLocal } from '../../src/lib/dates';
 import { parseAmount } from '../../src/lib/money';
 import { useApp } from '../../src/hooks/useApp';
-import { useCountries } from '../../src/hooks/useCountries';
 import { Colors, radius, spacing, type } from '../../src/theme/theme';
 import { useTheme, useThemedStyles } from '../../src/theme/useTheme';
-
-type NewTripMode = 'create' | 'join';
 
 export default function TripEditScreen() {
   const db = useSQLiteContext();
   const { refresh, setActiveTrip } = useApp();
-  const { countries, countryFor } = useCountries();
   const params = useLocalSearchParams<{ id?: string }>();
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
   const tripId = params.id ?? null;
   const isNew = !tripId;
 
-  const [newMode, setNewMode] = useState<NewTripMode>('create');
+  const [joining, setJoining] = useState(false);
   const [name, setName] = useState('');
   const [startDate, setStartDate] = useState(todayLocal());
   const [endDate, setEndDate] = useState(todayLocal());
@@ -98,9 +90,6 @@ export default function TripEditScreen() {
   async function handleSave() {
     if (!name.trim()) return Alert.alert('Name required', 'Give the trip a name.');
     if (!tripType) return Alert.alert('Pick a trip type', 'One country, or several?');
-    if (!isValidDate(startDate) || !isValidDate(endDate)) {
-      return Alert.alert('Check the dates', 'Both dates need to be real YYYY-MM-DD dates.');
-    }
     if (endDate < startDate) {
       return Alert.alert('Check the dates', 'The end date is before the start date.');
     }
@@ -122,25 +111,23 @@ export default function TripEditScreen() {
       };
 
       let id = tripId;
-      if (isNew) {
-        const trip = await createTrip(db, payload);
-        id = trip.id;
-        await setActiveTrip(trip.id);
+      if (id) {
+        await updateTrip(db, id, payload);
       } else {
-        await updateTrip(db, tripId!, payload);
+        id = (await createTrip(db, payload)).id;
+        await setActiveTrip(id);
       }
 
       if (tripType === 'single') {
         const country = countryFor(singleCountry);
-        if (country) await syncSingleCountryLeg(db, id!, country, startDate, endDate);
+        if (country) await syncSingleCountryLeg(db, id, country, startDate, endDate);
       }
 
       for (const cat of CATEGORIES) {
-        const raw = categoryBudgets[cat];
-        const amount = raw ? (parseAmount(raw) ?? 0) : 0;
+        const amount = parseAmount(categoryBudgets[cat] ?? '') ?? 0;
         // Writing an untouched budget would overwrite a change your partner made.
         if (amount === (loadedBudgets.current[cat] ?? 0)) continue;
-        await setCategoryBudget(db, id!, cat, amount);
+        await setCategoryBudget(db, id, cat, amount);
       }
 
       refresh();
@@ -168,16 +155,15 @@ export default function TripEditScreen() {
   }
 
   async function addLeg() {
-    if (!tripId) {
-      return Alert.alert('Save first', 'Save the trip before adding itinerary legs.');
-    }
+    if (!tripId) return;
     const last = legs[legs.length - 1];
     const from = last ? last.end_date : startDate;
-    const fallback = countries[0];
+    // A placeholder for the traveller to change.
+    const { country_code, currency_code } = COUNTRIES[0];
     await upsertLeg(db, {
       trip_id: tripId,
-      country_code: fallback?.country_code ?? 'FR',
-      currency_code: fallback?.currency_code ?? 'EUR',
+      country_code,
+      currency_code,
       start_date: from,
       end_date: endDate,
     });
@@ -186,14 +172,7 @@ export default function TripEditScreen() {
   }
 
   async function saveLeg(leg: TripLeg, patch: Partial<TripLeg>) {
-    await upsertLeg(db, {
-      id: leg.id,
-      trip_id: leg.trip_id,
-      country_code: patch.country_code ?? leg.country_code,
-      currency_code: patch.currency_code ?? leg.currency_code,
-      start_date: patch.start_date ?? leg.start_date,
-      end_date: patch.end_date ?? leg.end_date,
-    });
+    await upsertLeg(db, { ...leg, ...patch });
     setLegs(await listLegs(db, leg.trip_id));
     refresh();
   }
@@ -210,20 +189,15 @@ export default function TripEditScreen() {
         <Card>
           <ChipRow
             options={['Create trip', 'Join with code'] as const}
-            value={newMode === 'join' ? 'Join with code' : 'Create trip'}
-            onChange={(v) => setNewMode(v === 'Join with code' ? 'join' : 'create')}
+            value={joining ? 'Join with code' : 'Create trip'}
+            onChange={(v) => setJoining(v === 'Join with code')}
           />
         </Card>
       ) : null}
 
-      {isNew && newMode === 'join' ? (
+      {joining ? (
         <Card>
           <H2>Join a trip</H2>
-          <Caption>
-            Enter the code from the person who created the trip. You need to be online and signed
-            in for this one step.
-          </Caption>
-          <View style={{ height: spacing.lg }} />
           <JoinTripForm />
         </Card>
       ) : (
@@ -257,7 +231,6 @@ export default function TripEditScreen() {
         {tripType === 'single' ? (
           <CountryPicker
             label="Country"
-            countries={countries}
             value={singleCountry}
             onChange={(c) => setSingleCountry(c.country_code)}
           />
@@ -278,27 +251,33 @@ export default function TripEditScreen() {
       {tripType === 'multi' ? (
         <Card>
           <H2>Itinerary</H2>
-          <Caption>
-            Each leg maps a country and its currency to a date range. When you log an expense, the
-            leg covering that day pre-fills the country and currency for you.
-          </Caption>
-          <View style={{ height: spacing.lg }} />
-
-          {legs.length === 0 ? (
-            <Body muted>No legs yet.</Body>
+          {isNew ? (
+            <Caption>Save the trip, then add countries from Trip settings.</Caption>
           ) : (
-            legs.map((leg) => (
-              <LegRow
-                key={leg.id}
-                leg={leg}
-                onChange={(patch) => saveLeg(leg, patch)}
-                onRemove={() => removeLeg(leg)}
-              />
-            ))
-          )}
+            <>
+              <Caption>
+                New expenses start with your last country. Changing the date switches to that
+                day’s leg.
+              </Caption>
+              <View style={{ height: spacing.lg }} />
 
-          <View style={{ height: spacing.md }} />
-          <Button title="Add leg" variant="secondary" onPress={addLeg} />
+              {legs.length === 0 ? (
+                <Body muted>No legs yet.</Body>
+              ) : (
+                legs.map((leg) => (
+                  <LegRow
+                    key={leg.id}
+                    leg={leg}
+                    onChange={(patch) => saveLeg(leg, patch)}
+                    onRemove={() => removeLeg(leg)}
+                  />
+                ))
+              )}
+
+              <View style={{ height: spacing.md }} />
+              <Button title="Add leg" variant="secondary" onPress={addLeg} />
+            </>
+          )}
         </Card>
       ) : null}
 
@@ -308,7 +287,7 @@ export default function TripEditScreen() {
         <View style={{ height: spacing.lg }} />
         {CATEGORIES.map((cat) => (
           <View key={cat} style={styles.budgetRow}>
-            <View style={[styles.dot, { backgroundColor: colors.category[cat as Category] }]} />
+            <View style={[styles.dot, { backgroundColor: colors.category[cat] }]} />
             <Text style={styles.budgetLabel}>{cat}</Text>
             <Field
               value={categoryBudgets[cat] ?? ''}
@@ -322,7 +301,7 @@ export default function TripEditScreen() {
         ))}
       </Card>
 
-      <Button title={saving ? 'Saving' : 'Save trip'} onPress={handleSave} loading={saving} />
+      <Button title="Save trip" onPress={handleSave} loading={saving} />
 
       {!isNew ? (
         <>
@@ -368,7 +347,6 @@ function LegRow({
 }) {
   const [expanded, setExpanded] = useState(false);
   const styles = useThemedStyles(createStyles);
-  const { countries, countryFor } = useCountries();
   const country = countryFor(leg.country_code);
 
   return (
@@ -387,7 +365,6 @@ function LegRow({
         <View style={styles.legBody}>
           <CountryPicker
             label="Country"
-            countries={countries}
             value={leg.country_code}
             onChange={(c) =>
               onChange({ country_code: c.country_code, currency_code: c.currency_code })
@@ -396,12 +373,12 @@ function LegRow({
           <DateField
             label="From"
             value={leg.start_date}
-            onChange={(v) => isValidDate(v) && onChange({ start_date: v })}
+            onChange={(v) => onChange({ start_date: v })}
           />
           <DateField
             label="To"
             value={leg.end_date}
-            onChange={(v) => isValidDate(v) && onChange({ end_date: v })}
+            onChange={(v) => onChange({ end_date: v })}
           />
           <Button title="Remove leg" variant="danger" onPress={onRemove} />
         </View>

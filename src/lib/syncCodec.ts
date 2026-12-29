@@ -1,6 +1,3 @@
-/** `dirty` is a local bookkeeping flag and must never be sent to Postgres. */
-const LOCAL_ONLY_COLUMNS = new Set(['dirty']);
-
 /**
  * Nullable columns where a stray empty string is sent as null. NOT NULL text
  * columns like `display_name` keep it.
@@ -32,17 +29,9 @@ export function canonicalInstant(value: string): string {
   return Number.isNaN(t) ? value : new Date(t).toISOString();
 }
 
-/** Strips columns that only exist on the device. */
-function stripLocalColumns(row: Record<string, unknown>) {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(row)) {
-    if (!LOCAL_ONLY_COLUMNS.has(k)) out[k] = v;
-  }
-  return out;
-}
-
 export function normaliseForPostgres(row: Record<string, unknown>) {
-  const out = stripLocalColumns(row);
+  // `dirty` must never be sent: Postgres has no such column, so every push would fail.
+  const { dirty: _dirty, ...out } = row;
   for (const [k, v] of Object.entries(out)) {
     if (v === '' && EMPTY_STRING_AS_NULL.has(k)) out[k] = null;
   }

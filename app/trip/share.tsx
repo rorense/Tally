@@ -1,26 +1,20 @@
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import { useLocalSearchParams } from 'expo-router';
-import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Share, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, Caption, H1, Screen } from '../../src/components/ui';
-import { getTrip } from '../../src/db/repository';
-import type { Trip } from '../../src/db/types';
-import { Colors, radius, spacing, type } from '../../src/theme/theme';
+import { useApp } from '../../src/hooks/useApp';
+import { Colors, radius, spacing } from '../../src/theme/theme';
 import { useThemedStyles } from '../../src/theme/useTheme';
 
 export default function ShareTripScreen() {
-  const db = useSQLiteContext();
+  const { trips } = useApp();
   const params = useLocalSearchParams<{ id: string }>();
   const styles = useThemedStyles(createStyles);
-  const [trip, setTrip] = useState<Trip | null>(null);
   const [copied, setCopied] = useState(false);
 
-  useEffect(() => {
-    if (params.id) getTrip(db, params.id).then(setTrip);
-  }, [db, params.id]);
-
+  const trip = trips.find((t) => t.id === params.id);
   if (!trip) return <Screen />;
 
   // Sent alongside the code rather than instead of it. The link only opens for
@@ -38,8 +32,7 @@ export default function ShareTripScreen() {
       <View style={{ height: spacing.lg }} />
       <H1>Share {trip.name}</H1>
       <Caption>
-        Your travel partner installs the app, creates their own account, then enters this code
-        under Join a trip.
+        Your travel partner installs Tally, signs in, then opens New trip and picks Join with code.
       </Caption>
 
       <View style={{ height: spacing.xl }} />
@@ -61,13 +54,6 @@ export default function ShareTripScreen() {
         <View style={{ height: spacing.md }} />
         <Button title="Share code" onPress={() => Share.share({ message })} />
       </Card>
-
-      <Card>
-        <Text style={styles.note}>
-          The code avoids characters that are easy to confuse when typed by hand from a phone
-          screen.
-        </Text>
-      </Card>
     </Screen>
   );
 }
@@ -84,5 +70,4 @@ const createStyles = (c: Colors) =>
       marginBottom: spacing.lg,
     },
     code: { fontSize: 34, fontWeight: '800', color: c.text, letterSpacing: 5 },
-    note: { ...type.caption, color: c.textMuted, lineHeight: 18 },
   });

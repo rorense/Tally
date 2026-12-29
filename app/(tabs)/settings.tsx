@@ -5,12 +5,13 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 import { SyncBanner } from '../../src/components/SyncBanner';
-import { Body, Button, Card, Caption, Field, Screen, SectionLabel } from '../../src/components/ui';
+import { Body, Button, Card, Caption, ChipRow, Field, Screen, SectionLabel } from '../../src/components/ui';
 import { listMembers } from '../../src/db/repository';
 import type { TripMember } from '../../src/db/types';
 import { buildExport } from '../../src/lib/export';
 import { rateAgeLabel } from '../../src/lib/fx';
-import { parsePercent } from '../../src/lib/money';
+import { formatShortDate } from '../../src/lib/dates';
+import { MAX_FEE_PCT, parsePercent } from '../../src/lib/money';
 import { seedRehearsalTrip } from '../../src/lib/seed';
 import { useApp } from '../../src/hooks/useApp';
 import { useAuth } from '../../src/hooks/useAuth';
@@ -42,7 +43,7 @@ export default function SettingsScreen() {
   } = useRates();
   const { syncNow, syncing, pending, lastError } = useSync();
   const styles = useThemedStyles(createStyles);
-  const { colors, scheme } = useTheme();
+  const { colors } = useTheme();
 
   const [members, setMembers] = useState<TripMember[]>([]);
   const [fee, setFee] = useState(String(settings.fxFeePct));
@@ -55,8 +56,6 @@ export default function SettingsScreen() {
       if (activeTrip) listMembers(db, activeTrip.id).then(setMembers);
     }, [db, activeTrip])
   );
-
-  const nzdSample = rates.get('EUR');
 
   async function runExport(format: 'xlsx' | 'csv') {
     if (!activeTrip) return;
@@ -78,17 +77,13 @@ export default function SettingsScreen() {
       if (isExcel) file.write(data.xlsx);
       else file.write(data.csv);
 
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(file.uri, {
-          mimeType: isExcel
-            ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            : 'text/csv',
-          dialogTitle: `${activeTrip.name} expenses`,
-          UTI: isExcel ? 'org.openxmlformats.spreadsheetml.sheet' : 'public.comma-separated-values-text',
-        });
-      } else {
-        Alert.alert('Exported', `Saved to ${file.uri}`);
-      }
+      await Sharing.shareAsync(file.uri, {
+        mimeType: isExcel
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'text/csv',
+        dialogTitle: `${activeTrip.name} expenses`,
+        UTI: isExcel ? 'org.openxmlformats.spreadsheetml.sheet' : 'public.comma-separated-values-text',
+      });
     } catch (e) {
       Alert.alert('Export failed', e instanceof Error ? e.message : 'Could not build the file.');
     } finally {
@@ -136,7 +131,7 @@ export default function SettingsScreen() {
 
   function saveFee() {
     const parsed = parsePercent(fee) ?? 0;
-    const clamped = Math.min(Math.max(parsed, 0), 15);
+    const clamped = Math.min(Math.max(parsed, 0), MAX_FEE_PCT);
     setFee(String(clamped));
     updateSetting('fxFeePct', clamped);
   }
@@ -165,7 +160,7 @@ export default function SettingsScreen() {
               <View style={{ flex: 1 }}>
                 <Text style={styles.tripName}>{t.name}</Text>
                 <Text style={styles.tripMeta}>
-                  {`${t.start_date} to ${t.end_date}`}
+                  {formatShortDate(t.start_date)} to {formatShortDate(t.end_date)}
                 </Text>
               </View>
               {t.id === activeTrip?.id ? <Text style={styles.activeTag}>Active</Text> : null}
@@ -179,11 +174,7 @@ export default function SettingsScreen() {
       {activeTrip ? (
         <Card>
           <Text style={styles.cardTitle}>Share this trip</Text>
-          <Caption>
-            Your travel partner installs the app, signs in, then taps Join a trip and enters this
-            trip's code. Share code shows it, ready to copy or send.
-          </Caption>
-          <View style={{ height: spacing.lg }} />
+          <View style={{ height: spacing.sm }} />
           <Button
             title="Share code"
             variant="secondary"
@@ -206,30 +197,12 @@ export default function SettingsScreen() {
 
       <Card>
         <Text style={styles.cardTitle}>Appearance</Text>
-        <Caption>
-          {settings.themePreference === 'system'
-            ? `Following your phone, currently ${scheme}.`
-            : `Always ${settings.themePreference}, whatever your phone is set to.`}
-        </Caption>
-        <View style={styles.segmented}>
-          {THEME_PREFERENCES.map((option) => (
-            <Pressable
-              key={option}
-              style={[
-                styles.segment,
-                settings.themePreference === option && styles.segmentActive,
-              ]}
-              onPress={() => updateSetting('themePreference', option)}>
-              <Text
-                style={[
-                  styles.segmentText,
-                  settings.themePreference === option && styles.segmentTextActive,
-                ]}>
-                {SCHEME_LABELS[option]}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <ChipRow
+          options={THEME_PREFERENCES}
+          value={settings.themePreference}
+          onChange={(p) => updateSetting('themePreference', p)}
+          labelFor={(p) => SCHEME_LABELS[p]}
+        />
       </Card>
 
       <Card>
@@ -264,20 +237,15 @@ export default function SettingsScreen() {
             </View>
             <View style={{ height: spacing.lg }} />
             {lastError ? (
-              <Text style={styles.syncError} numberOfLines={4}>
-                {lastError}
-              </Text>
+              <Text style={styles.syncError}>{lastError}</Text>
             ) : null}
             <Button
-              title={syncing ? 'Syncing' : pending > 0 ? `Sync now (${pending} waiting)` : 'Sync now'}
+              title={pending > 0 ? `Sync now (${pending} waiting)` : 'Sync now'}
               variant="secondary"
               loading={syncing}
               onPress={async () => {
-                const result = await syncNow('manual');
+                await syncNow('manual');
                 refresh();
-                if (!result.ok && result.error) {
-                  Alert.alert('Sync failed', result.error);
-                }
               }}
             />
             <View style={{ height: spacing.md }} />
@@ -316,7 +284,7 @@ export default function SettingsScreen() {
         <Text style={styles.cardTitle}>Exchange rates</Text>
         <Caption>
           {rates.size > 0
-            ? `${rates.size} currencies cached \u00B7 ${rateAgeLabel(nzdSample?.fetched_at) ?? 'unknown age'}`
+            ? `${rates.size} currencies cached \u00B7 ${rateAgeLabel(rates.get('EUR')?.fetched_at) ?? 'unknown age'}`
             : 'No rates cached yet. Connect once before you fly.'}
         </Caption>
         {/* Shown so rates that never arrived do not pass for fresh ones. */}
@@ -331,33 +299,20 @@ export default function SettingsScreen() {
           onBlur={saveFee}
           keyboardType="decimal-pad"
           placeholder="1.9"
-          hint="Your card’s foreign transaction fee, roughly 1-3%. Prefills the fee switch when adding an expense — it is not applied on its own, so cash and NZD spend stay at the mid-market rate."
+          hint="Filled in when you turn on Conversion fee for an expense."
         />
         <Button
-          title={refreshing ? 'Refreshing' : 'Refresh rates now'}
+          title="Refresh rates now"
           variant="secondary"
           loading={refreshing}
-          onPress={async () => {
-            // The reason comes back with the call; reading `rateError` here
-            // would show the previous attempt's, one render behind.
-            const { ok, error } = await refreshRates();
-            if (!ok) {
-              Alert.alert(
-                'Could not reach the rate service',
-                `Cached rates are still in use.
-
-${error ?? 'No reason reported.'}`
-              );
-            }
-          }}
+          onPress={refreshRates}
         />
       </Card>
 
       <Card>
         <Text style={styles.cardTitle}>Cashback</Text>
         <Caption>
-          Tagging an expense as Credit card fills in this rate and counts it as confirmed
-          straight away, since card cashback posts to the statement on its own.
+          Filled in when you turn on Credit card for an expense. Counts as confirmed straight away.
         </Caption>
         <View style={{ height: spacing.lg }} />
         <Field
@@ -367,25 +322,21 @@ ${error ?? 'No reason reported.'}`
           onBlur={saveCardCashback}
           keyboardType="decimal-pad"
           placeholder="0.8"
-          hint="The rate your card pays back on spending. You can still type a different rate on an individual expense."
         />
       </Card>
 
       <Card>
         <Text style={styles.cardTitle}>Export</Text>
-        <Caption>
-          Every expense on this trip, including the rate each one was locked at. The Excel
-          workbook matches a Finances tab: day-grouped spend, day totals, FX rates, and category totals.
-        </Caption>
+        <Caption>Every expense on this trip, with the rate each was locked at.</Caption>
         <View style={{ height: spacing.lg }} />
         <Button
-          title={exporting === 'xlsx' ? 'Building workbook' : 'Export to Excel'}
+          title="Export to Excel"
           loading={exporting === 'xlsx'}
           onPress={() => runExport('xlsx')}
         />
         <View style={{ height: spacing.md }} />
         <Button
-          title={exporting === 'csv' ? 'Building CSV' : 'Export CSV'}
+          title="Export CSV"
           variant="secondary"
           loading={exporting === 'csv'}
           onPress={() => runExport('csv')}
@@ -436,21 +387,4 @@ const createStyles = (c: Colors) =>
     switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
     switchLabel: { ...type.body, color: c.text },
     syncError: { ...type.caption, color: c.danger, marginBottom: spacing.md, lineHeight: 17 },
-    segmented: {
-      flexDirection: 'row',
-      gap: spacing.sm,
-      marginTop: spacing.lg,
-    },
-    segment: {
-      flex: 1,
-      alignItems: 'center',
-      paddingVertical: spacing.md,
-      borderRadius: radius.md,
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.surfaceRaised,
-    },
-    segmentActive: { backgroundColor: c.accentSoft, borderColor: c.accent },
-    segmentText: { ...type.label, color: c.textMuted },
-    segmentTextActive: { color: c.accent },
   });

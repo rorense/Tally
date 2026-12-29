@@ -16,13 +16,13 @@ import {
   spentOnDay,
   totalSpentNzd,
 } from '../../src/db/repository';
+import { countryFor } from '../../src/db/countries';
 import { CATEGORIES, type Category, type Expense } from '../../src/db/types';
 import { daysBetween, formatShortDate, todayLocal } from '../../src/lib/dates';
 import { formatNzd, formatNzdCompact } from '../../src/lib/money';
 import { budgetPaceNzd } from '../../src/lib/pace';
 import { isPretrip } from '../../src/lib/pretrip';
 import { useApp } from '../../src/hooks/useApp';
-import { useCountries } from '../../src/hooks/useCountries';
 import { useSync } from '../../src/hooks/useSync';
 import { Colors, radius, spacing, type } from '../../src/theme/theme';
 import { useTheme, useThemedStyles } from '../../src/theme/useTheme';
@@ -37,7 +37,6 @@ interface Dash {
   budgets: Record<string, number>;
   recent: Expense[];
   currentCountry: string | null;
-  currentCurrency: string | null;
   cashbackConfirmed: number;
   cashbackPending: number;
   conversionFees: number;
@@ -47,7 +46,6 @@ export default function DashboardScreen() {
   const db = useSQLiteContext();
   const { activeTrip, trips, setActiveTrip, revision, refresh } = useApp();
   const { syncNow, syncing } = useSync();
-  const { countryFor } = useCountries();
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
   const [data, setData] = useState<Dash | null>(null);
@@ -69,8 +67,6 @@ export default function DashboardScreen() {
         conversionFeeSummary(db, activeTrip.id),
       ]);
 
-    const country = countryFor(leg?.country_code);
-
     setData({
       total,
       today: today_,
@@ -78,13 +74,12 @@ export default function DashboardScreen() {
       byCategory,
       budgets: Object.fromEntries(budgetRows.map((b) => [b.category, b.budget_nzd])),
       recent,
-      currentCountry: country?.name ?? null,
-      currentCurrency: leg?.currency_code ?? null,
+      currentCountry: countryFor(leg?.country_code)?.name ?? null,
       cashbackConfirmed: cashback.confirmed_nzd,
       cashbackPending: cashback.pending_nzd,
       conversionFees: fees.fees_nzd,
     });
-  }, [db, activeTrip, countryFor]);
+  }, [db, activeTrip]);
 
   useFocusEffect(
     useCallback(() => {
@@ -95,10 +90,7 @@ export default function DashboardScreen() {
   if (!activeTrip) {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
-        <EmptyState
-          title="No trip yet"
-          subtitle="Create a trip, or join one with a code from your travel partner."
-        />
+        <EmptyState title="No trip yet" />
         <Button title="Create or join a trip" onPress={() => router.push('/trip/edit')} />
       </ScrollView>
     );
@@ -128,29 +120,27 @@ export default function DashboardScreen() {
   /** Conversion fees are already inside the headline number, so no minus sign. */
   const breakdownRows = (
     <>
-      {hasCashback ? (
+      {cashbackConfirmed > 0 ? (
         <>
           <View style={styles.spendRow}>
             <Text style={styles.spendRowLabel}>Before cashback</Text>
             <Text style={styles.spendRowValue}>{formatNzd(spentBeforeCashback)}</Text>
           </View>
-          {cashbackConfirmed > 0 ? (
-            <View style={styles.spendRow}>
-              <Text style={[styles.spendRowLabel, { color: colors.success }]}>
-                Confirmed cashback
-              </Text>
-              <Text style={[styles.spendRowValue, { color: colors.success }]}>
-                −{formatNzd(cashbackConfirmed)}
-              </Text>
-            </View>
-          ) : null}
-          {cashbackPending > 0 ? (
-            <View style={styles.spendRow}>
-              <Text style={styles.spendRowMuted}>Pending cashback</Text>
-              <Text style={styles.spendRowMuted}>{formatNzd(cashbackPending)}</Text>
-            </View>
-          ) : null}
+          <View style={styles.spendRow}>
+            <Text style={[styles.spendRowLabel, { color: colors.success }]}>
+              Confirmed cashback
+            </Text>
+            <Text style={[styles.spendRowValue, { color: colors.success }]}>
+              −{formatNzd(cashbackConfirmed)}
+            </Text>
+          </View>
         </>
+      ) : null}
+      {cashbackPending > 0 ? (
+        <View style={styles.spendRow}>
+          <Text style={styles.spendRowMuted}>Pending cashback</Text>
+          <Text style={styles.spendRowMuted}>{formatNzd(cashbackPending)}</Text>
+        </View>
       ) : null}
       {conversionFees > 0 ? (
         <View style={styles.spendRow}>
@@ -259,21 +249,21 @@ export default function DashboardScreen() {
       </Card>
 
       <View style={styles.tileRow}>
-        <View style={styles.tile}>
+        <Card style={styles.tile}>
           <Text style={styles.tileValue}>{formatNzd(data?.today ?? 0)}</Text>
           <Text style={styles.tileLabel}>Today</Text>
-        </View>
-        <View style={styles.tile}>
+        </Card>
+        <Card style={styles.tile}>
           <Text style={styles.tileValue}>
             {/* Trip days only, like Today: flights booked beforehand are not daily spending. */}
             {formatNzdCompact(elapsed > 0 ? (spent - (data?.pretrip ?? 0)) / elapsed : 0)}
           </Text>
           <Text style={styles.tileLabel}>Daily average</Text>
-        </View>
-        <View style={styles.tile}>
+        </Card>
+        <Card style={styles.tile}>
           <Text style={styles.tileValue}>{Math.max(tripDays - elapsed, 0)}</Text>
           <Text style={styles.tileLabel}>Days left</Text>
-        </View>
+        </Card>
       </View>
 
       <Card>
@@ -353,11 +343,7 @@ const createStyles = (c: Colors) =>
     screen: { flex: 1, backgroundColor: c.bg },
     content: { padding: spacing.lg, paddingBottom: spacing.xxl * 2 },
     tripBubblesScroll: { marginBottom: spacing.lg, marginHorizontal: -spacing.lg },
-    tripBubbles: {
-      paddingHorizontal: spacing.lg,
-      gap: spacing.md,
-      alignItems: 'stretch',
-    },
+    tripBubbles: { paddingHorizontal: spacing.lg, gap: spacing.md },
     tripBubble: {
       width: 148,
       minHeight: 168,
@@ -369,7 +355,6 @@ const createStyles = (c: Colors) =>
       borderColor: c.border,
       backgroundColor: c.surface,
       alignItems: 'center',
-      justifyContent: 'flex-start',
       gap: spacing.sm,
     },
     tripBubbleActive: {
@@ -432,15 +417,7 @@ const createStyles = (c: Colors) =>
     statRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: spacing.md },
     stat: { ...type.label, color: c.textMuted },
     tileRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
-    tile: {
-      flex: 1,
-      backgroundColor: c.surface,
-      borderRadius: radius.lg,
-      borderWidth: 1,
-      borderColor: c.border,
-      padding: spacing.lg,
-      alignItems: 'center',
-    },
+    tile: { flex: 1, alignItems: 'center', marginBottom: 0 },
     tileValue: { ...type.heading, color: c.text },
     tileLabel: { ...type.caption, color: c.textFaint, marginTop: 2 },
     sectionTitle: { ...type.heading, color: c.text, marginBottom: spacing.md },

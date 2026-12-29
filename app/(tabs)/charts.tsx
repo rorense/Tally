@@ -1,10 +1,10 @@
 import { useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { matchFont } from '@shopify/react-native-skia';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Bar, CartesianChart, Line, Pie, PolarChart } from 'victory-native';
-import { Card, EmptyState } from '../../src/components/ui';
+import { Card, EmptyState, ProgressBar } from '../../src/components/ui';
 import {
   conversionFeeSummary,
   pretripSpentNzd,
@@ -13,13 +13,13 @@ import {
   spentByDay,
   type ConversionFeeSummary,
 } from '../../src/db/repository';
+import { countryFor } from '../../src/db/countries';
 import type { Category } from '../../src/db/types';
 import { dateRange, formatShortDate, todayLocal } from '../../src/lib/dates';
 import { formatNzd, formatNzdCompact, round2 } from '../../src/lib/money';
 import { budgetPaceNzd } from '../../src/lib/pace';
 import { useApp } from '../../src/hooks/useApp';
-import { useCountries } from '../../src/hooks/useCountries';
-import { Colors, radius, spacing, type } from '../../src/theme/theme';
+import { Colors, spacing, type } from '../../src/theme/theme';
 import { useTheme, useThemedStyles } from '../../src/theme/useTheme';
 
 const axisFont = matchFont({
@@ -28,10 +28,18 @@ const axisFont = matchFont({
   fontWeight: '500',
 });
 
+/** Up to seven days label every bar; beyond that, about six labels with both ends kept. */
+function xTicks(n: number): number[] {
+  if (n <= 7) return Array.from({ length: n }, (_, i) => i);
+  const step = Math.ceil((n - 1) / 5);
+  const ticks = new Set<number>([0, n - 1]);
+  for (let i = step; i < n - 1; i += step) ticks.add(i);
+  return Array.from(ticks).sort((a, b) => a - b);
+}
+
 export default function ChartsScreen() {
   const db = useSQLiteContext();
   const { activeTrip, revision } = useApp();
-  const { countryFor } = useCountries();
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
 
@@ -67,59 +75,6 @@ export default function ChartsScreen() {
     }, [load, revision])
   );
 
-  const pieData = useMemo(
-    () =>
-      byCategory
-        .filter((c) => c.total > 0)
-        .map((c) => ({
-          label: c.category,
-          value: round2(c.total),
-          color: colors.category[c.category] ?? colors.accent,
-        })),
-    [byCategory, colors]
-  );
-
-  /** Every day of the trip so far, including days with no spending. */
-  const dailyData = useMemo(() => {
-    if (!activeTrip) return [];
-    const today = todayLocal();
-    const end = today < activeTrip.end_date ? today : activeTrip.end_date;
-    if (end < activeTrip.start_date) return [];
-
-    const spendByDate = new Map(byDay.map((d) => [d.local_date, d.total]));
-    return dateRange(activeTrip.start_date, end).map((date, i) => ({
-      index: i,
-      date,
-      spend: round2(spendByDate.get(date) ?? 0),
-    }));
-  }, [activeTrip, byDay]);
-
-  const dailyXTicks = useMemo(() => {
-    const n = dailyData.length;
-    if (n === 0) return [];
-    if (n <= 7) return dailyData.map((d) => d.index);
-    const step = Math.ceil((n - 1) / 5);
-    const ticks = new Set<number>([0, n - 1]);
-    for (let i = step; i < n - 1; i += step) ticks.add(i);
-    return Array.from(ticks).sort((a, b) => a - b);
-  }, [dailyData]);
-
-  const cumulativeData = useMemo(() => {
-    if (!activeTrip) return [];
-    const budget = activeTrip.total_budget_nzd;
-    // Starts at pre-trip spend, not zero: it has no day on this axis, but the
-    // budget pays for it and the dashboard counts it.
-    let running = pretripTotal;
-    return dailyData.map((d, i) => {
-      running = round2(running + d.spend);
-      return {
-        index: i,
-        actual: running,
-        pace: budgetPaceNzd(budget, activeTrip.start_date, activeTrip.end_date, i + 1),
-      };
-    });
-  }, [dailyData, activeTrip, pretripTotal]);
-
   if (!activeTrip) {
     return (
       <View style={styles.screen}>
@@ -133,13 +88,45 @@ export default function ChartsScreen() {
   if (total === 0) {
     return (
       <View style={styles.screen}>
-        <EmptyState
-          title="Nothing to chart yet"
-          subtitle="Log a few expenses and the breakdowns will appear here."
-        />
+        <EmptyState title="Nothing to chart yet" />
       </View>
     );
   }
+
+  const pieData = byCategory
+    .filter((c) => c.total > 0)
+    .map((c) => ({
+      label: c.category,
+      value: round2(c.total),
+      color: colors.category[c.category] ?? colors.accent,
+    }));
+
+  // Every day of the trip so far, including days with no spending.
+  const today = todayLocal();
+  const lastDay = today < activeTrip.end_date ? today : activeTrip.end_date;
+  const spendByDate = new Map(byDay.map((d) => [d.local_date, d.total]));
+  const dailyData = dateRange(activeTrip.start_date, lastDay).map((date, i) => ({
+    index: i,
+    date,
+    spend: round2(spendByDate.get(date) ?? 0),
+  }));
+
+  // Starts at pre-trip spend, not zero: it has no day on this axis, but the
+  // budget pays for it and the dashboard counts it.
+  let running = pretripTotal;
+  const cumulativeData = dailyData.map((d, i) => {
+    running = round2(running + d.spend);
+    return {
+      index: i,
+      actual: running,
+      pace: budgetPaceNzd(
+        activeTrip.total_budget_nzd,
+        activeTrip.start_date,
+        activeTrip.end_date,
+        i + 1
+      ),
+    };
+  });
 
   const maxCountry = Math.max(...byCountry.map((c) => c.total), 1);
 
@@ -188,7 +175,7 @@ export default function ChartsScreen() {
             domainPadding={{ left: 12, right: 12, top: 20 }}
             xAxis={{
               font: axisFont,
-              tickValues: dailyXTicks,
+              tickValues: xTicks(dailyData.length),
               labelColor: colors.textFaint,
               lineColor: colors.border,
               formatXLabel: (value) => {
@@ -264,13 +251,8 @@ export default function ChartsScreen() {
           return (
             <View key={c.country_code} style={styles.countryRow}>
               <Text style={styles.countryName}>{country?.name ?? c.country_code}</Text>
-              <View style={styles.countryBarTrack}>
-                <View
-                  style={[
-                    styles.countryBarFill,
-                    { width: `${(c.total / maxCountry) * 100}%` },
-                  ]}
-                />
+              <View style={{ flex: 1 }}>
+                <ProgressBar value={c.total} max={maxCountry} />
               </View>
               <Text style={styles.countryValue}>{formatNzdCompact(c.total)}</Text>
             </View>
@@ -287,28 +269,15 @@ export default function ChartsScreen() {
           <View style={{ height: spacing.md }} />
           <View style={styles.countryRow}>
             <Text style={styles.countryName}>Fee charged</Text>
-            <View style={styles.countryBarTrack}>
-              <View
-                style={[
-                  styles.countryBarFill,
-                  {
-                    width: `${(fees.with_fee_nzd / maxFeeSide) * 100}%`,
-                    backgroundColor: colors.warning,
-                  },
-                ]}
-              />
+            <View style={{ flex: 1 }}>
+              <ProgressBar value={fees.with_fee_nzd} max={maxFeeSide} color={colors.warning} />
             </View>
             <Text style={styles.countryValue}>{formatNzdCompact(fees.with_fee_nzd)}</Text>
           </View>
           <View style={styles.countryRow}>
             <Text style={styles.countryName}>No fee</Text>
-            <View style={styles.countryBarTrack}>
-              <View
-                style={[
-                  styles.countryBarFill,
-                  { width: `${(fees.without_fee_nzd / maxFeeSide) * 100}%` },
-                ]}
-              />
+            <View style={{ flex: 1 }}>
+              <ProgressBar value={fees.without_fee_nzd} max={maxFeeSide} />
             </View>
             <Text style={styles.countryValue}>{formatNzdCompact(fees.without_fee_nzd)}</Text>
           </View>
@@ -351,14 +320,6 @@ const createStyles = (c: Colors) =>
       marginBottom: spacing.md,
     },
     countryName: { ...type.caption, color: c.text, width: 96 },
-    countryBarTrack: {
-      flex: 1,
-      height: 10,
-      backgroundColor: c.surfaceRaised,
-      borderRadius: radius.pill,
-      overflow: 'hidden',
-    },
-    countryBarFill: { height: '100%', backgroundColor: c.accent, borderRadius: radius.pill },
     countryValue: { ...type.caption, color: c.textMuted, width: 52, textAlign: 'right' },
     feeNote: { ...type.caption, color: c.textFaint, marginTop: spacing.sm },
   });

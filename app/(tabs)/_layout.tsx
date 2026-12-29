@@ -23,7 +23,6 @@ function brandHeader(section?: string) {
     title: section ?? 'Tally',
     headerTitleAlign: 'left' as const,
     headerTitle: () => <BrandHeaderTitle section={section} />,
-    headerRight: () => <HeaderActions />,
   };
 }
 
@@ -34,8 +33,6 @@ export default function TabsLayout() {
     <Tabs
       screenOptions={{
         headerStyle: { backgroundColor: colors.bg },
-        headerTintColor: colors.text,
-        headerTitleStyle: { fontWeight: '700' },
         headerShadowVisible: false,
         headerRight: () => <HeaderActions />,
         tabBarStyle: {

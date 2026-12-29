@@ -1,11 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { listCategoryBudgets, listExpenses } from '../db/repository';
+import { listCategoryBudgets, listExpenses, listMembers } from '../db/repository';
 import { CATEGORIES, type Expense, type Trip } from '../db/types';
 import { csvEscape } from './csv';
 import { fxFeeNzd, round2 } from './money';
 import { cashbackClaims, confirmedCashbackNzd, netExpenseNzd } from './cashback';
 import { isPretrip } from './pretrip';
-import { buildXlsx, type CellValue, type Sheet } from './xlsx';
+import { buildXlsx, type CellValue, type SheetColumn } from './xlsx';
 
 export interface ExportData {
   csv: string;
@@ -30,9 +30,10 @@ function formatDayLabel(isoDate: string): string {
  * spends stacked on the right.
  */
 export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<ExportData> {
-  const [expenses, budgets] = await Promise.all([
+  const [expenses, budgets, members] = await Promise.all([
     listExpenses(db, trip.id),
     listCategoryBudgets(db, trip.id),
+    listMembers(db, trip.id),
   ]);
 
   const pretrip = (e: Expense) => isPretrip(e, trip.start_date);
@@ -60,6 +61,9 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
    */
   const feeNzd = (e: Expense) =>
     e.fx_fee_pct != null ? fxFeeNzd(e.amount_nzd, e.amount, e.rate_to_nzd) : null;
+
+  const names = new Map(members.map((m) => [m.user_id, m.display_name]));
+  const payers = ordered.map((e) => (e.paid_by ? names.get(e.paid_by) || 'Traveller' : ''));
 
   const total = round2(ordered.reduce((sum, e) => sum + netExpenseNzd(e), 0));
   const conversionFees = round2(ordered.reduce((sum, e) => sum + (feeNzd(e) ?? 0), 0));
@@ -139,71 +143,54 @@ export async function buildExport(db: SQLiteDatabase, trip: Trip): Promise<Expor
     ]);
   }
 
-  const csvHeaders = [
-    'Date',
-    'Category',
-    'Description',
-    'Amount',
-    'Currency',
-    'NZD Equivalent',
-    'Conversion Fee NZD',
-    'ShopBack Type',
-    'ShopBack Value',
-    'ShopBack Amount',
-    'ShopBack NZD',
-    'ShopBack Status',
-    'Card %',
-    'Card NZD',
-    'Card Status',
-    'Net NZD',
-    'Day Total',
-    'Rate to NZD',
+  const ledgerColumns: SheetColumn[] = [
+    { header: 'Date', width: 10 },
+    { header: 'Category', width: 14 },
+    { header: 'Description', width: 36 },
+    { header: 'Amount', width: 12, format: 'money' },
+    { header: 'Currency', width: 10 },
+    { header: 'NZD Equivalent', width: 14, format: 'money' },
+    { header: 'Conversion Fee NZD', width: 16, format: 'money' },
+    { header: 'ShopBack Type', width: 12 },
+    { header: 'ShopBack Value', width: 12, format: 'money' },
+    { header: 'ShopBack Amount', width: 14, format: 'money' },
+    { header: 'ShopBack NZD', width: 12, format: 'money' },
+    { header: 'ShopBack Status', width: 12 },
+    { header: 'Card %', width: 10 },
+    { header: 'Card NZD', width: 12, format: 'money' },
+    { header: 'Card Status', width: 12 },
+    { header: 'Net NZD', width: 12, format: 'money' },
+    { header: 'Day Total', width: 12, format: 'money' },
+    { header: 'Rate to NZD', width: 12, format: 'rate' },
   ];
+  // Last in both files, so the columns people already use do not move.
+  const paidBy: SheetColumn = { header: 'Paid by', width: 14 };
 
-  const emptyLedger = Array<string>(csvHeaders.length).fill('');
   const rowCount = Math.max(ledgerRows.length, sidePanel.length);
   const sheetRows: CellValue[][] = [];
   for (let i = 0; i < rowCount; i++) {
-    const ledger = ledgerRows[i] ?? emptyLedger;
+    const ledger = ledgerRows[i] ?? ledgerColumns.map(() => '');
     const side = sidePanel[i] ?? ['', ''];
-    sheetRows.push([...ledger, side[0], side[1]]);
+    sheetRows.push([...ledger, ...side, payers[i]]);
   }
 
   const csv = [
-    csvHeaders.join(','),
-    ...ledgerRows.map((r) => r.map(csvEscape).join(',')),
+    [...ledgerColumns, paidBy].map((c) => c.header).join(','),
+    ...ledgerRows.map((r, i) => [...r, payers[i]].map(csvEscape).join(',')),
   ].join('\n');
-
-  const financesSheet: Sheet = {
-    name: 'finances',
-    columns: [
-      { header: 'Date', width: 10 },
-      { header: 'Category', width: 14 },
-      { header: 'Description', width: 36 },
-      { header: 'Amount', width: 12, format: 'money' },
-      { header: 'Currency', width: 10 },
-      { header: 'NZD Equivalent', width: 14, format: 'money' },
-      { header: 'Conversion Fee NZD', width: 16, format: 'money' },
-      { header: 'ShopBack Type', width: 12 },
-      { header: 'ShopBack Value', width: 12, format: 'money' },
-      { header: 'ShopBack Amount', width: 14, format: 'money' },
-      { header: 'ShopBack NZD', width: 12, format: 'money' },
-      { header: 'ShopBack Status', width: 12 },
-      { header: 'Card %', width: 10 },
-      { header: 'Card NZD', width: 12, format: 'money' },
-      { header: 'Card Status', width: 12 },
-      { header: 'Net NZD', width: 12, format: 'money' },
-      { header: 'Day Total', width: 12, format: 'money' },
-      { header: 'Rate to NZD', width: 12, format: 'rate' },
-      { header: 'Currency Conversion (1 unit equals NZD)', width: 42 },
-      { header: '', width: 14, format: 'money' },
-    ],
-    rows: sheetRows,
-  };
 
   return {
     csv,
-    xlsx: buildXlsx([financesSheet]),
+    xlsx: buildXlsx({
+      name: 'finances',
+      columns: [
+        ...ledgerColumns,
+        { header: 'Currency Conversion (1 unit equals NZD)', width: 42 },
+        { header: '', width: 14, format: 'money' },
+        paidBy,
+      ],
+      rows: sheetRows,
+    }),
     baseName: `${trip.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-finances`,
     rowCount: ordered.length,
   };

@@ -61,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [db]);
 
+  // Password, not a magic link, so signing in never needs working email while travelling.
   const signIn = useCallback(async (email: string, password: string) => {
     if (!supabase) return { error: 'Sync is not configured on this build.' };
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });

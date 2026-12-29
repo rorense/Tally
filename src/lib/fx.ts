@@ -49,36 +49,25 @@ async function fetchJson(url: string): Promise<any> {
 async function fetchRates(): Promise<Record<string, number>> {
   const results: Record<string, number> = {};
   const failures: string[] = [];
-  let sawAny = false;
+  // ECB last, so its values overwrite er-api's.
+  const sources = [
+    ['er-api', ER_API],
+    ['frankfurter', FRANKFURTER],
+  ];
 
-  // Broad coverage first, so ECB values can overwrite on top.
-  try {
-    const data = await fetchJson(ER_API);
-    if (data?.result === 'success' && data.rates) {
+  for (const [name, url] of sources) {
+    try {
+      const data = await fetchJson(url);
+      if (!data?.rates || (name === 'er-api' && data.result !== 'success')) {
+        throw new Error('unexpected response');
+      }
       Object.assign(results, invert(data.rates));
-      sawAny = true;
-    } else {
-      failures.push('er-api: unexpected response');
+    } catch (err) {
+      failures.push(`${name}: ${describe(err)}`);
     }
-  } catch (err) {
-    // Offline or upstream down. The cached rates in SQLite remain valid.
-    failures.push(`er-api: ${describe(err)}`);
   }
 
-  try {
-    const data = await fetchJson(FRANKFURTER);
-    if (data?.rates) {
-      Object.assign(results, invert(data.rates));
-      sawAny = true;
-    } else {
-      failures.push('frankfurter: unexpected response');
-    }
-  } catch (err) {
-    // ECB unavailable; whatever er-api returned still stands.
-    failures.push(`frankfurter: ${describe(err)}`);
-  }
-
-  if (!sawAny) throw new Error(failures.join(' \u00B7 ') || 'No rate source reachable');
+  if (failures.length === sources.length) throw new Error(failures.join(' \u00B7 '));
   return results;
 }
 

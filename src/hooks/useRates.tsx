@@ -12,15 +12,13 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 import type { FxRate } from '../db/types';
-import { loadRateMap, refreshRates, type RefreshResult } from '../lib/fx';
+import { loadRateMap, refreshRates } from '../lib/fx';
 
 interface RatesContextValue {
   rates: Map<string, FxRate>;
   rateFor: (currency: string) => FxRate | null;
   refreshing: boolean;
-  /** Resolves with the outcome, so callers can report the reason without waiting for a re-render. */
-  refresh: () => Promise<RefreshResult>;
-  lastAttemptFailed: boolean;
+  refresh: () => Promise<void>;
   /** Why the last attempt failed, or null. Surfaced on the settings card. */
   lastError: string | null;
 }
@@ -37,7 +35,6 @@ export function RatesProvider({ children }: { children: ReactNode }) {
   const db = useSQLiteContext();
   const [rates, setRates] = useState<Map<string, FxRate>>(new Map());
   const [refreshing, setRefreshing] = useState(false);
-  const [lastAttemptFailed, setLastAttemptFailed] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
   const lastAttempt = useRef(0);
   const failed = useRef(false);
@@ -49,17 +46,15 @@ export function RatesProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     // Connectivity changes can arrive while a fetch is already running.
-    if (inFlight.current) return { ok: !failed.current, error: null };
+    if (inFlight.current) return;
     inFlight.current = true;
     setRefreshing(true);
     try {
       const { ok, error } = await refreshRates(db);
       lastAttempt.current = Date.now();
       failed.current = !ok;
-      setLastAttemptFailed(!ok);
       setLastError(error);
       if (ok) await reload();
-      return { ok, error };
     } finally {
       inFlight.current = false;
       setRefreshing(false);
@@ -107,8 +102,8 @@ export function RatesProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ rates, rateFor: rateForCurrency, refreshing, refresh, lastAttemptFailed, lastError }),
-    [rates, rateForCurrency, refreshing, refresh, lastAttemptFailed, lastError]
+    () => ({ rates, rateFor: rateForCurrency, refreshing, refresh, lastError }),
+    [rates, rateForCurrency, refreshing, refresh, lastError]
   );
 
   return <RatesContext.Provider value={value}>{children}</RatesContext.Provider>;

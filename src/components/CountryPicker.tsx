@@ -1,17 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { FlatList, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { COUNTRIES, countryFor } from '../db/countries';
 import type { Country } from '../db/types';
 import { Colors, radius, spacing, type } from '../theme/theme';
 import { useTheme, useThemedStyles } from '../theme/useTheme';
+import { SectionLabel } from './ui';
 
 export function CountryPicker({
   label,
-  countries,
   value,
   onChange,
 }: {
   label: string;
-  countries: Country[];
   value: string | null;
   onChange: (country: Country) => void;
 }) {
@@ -20,22 +20,18 @@ export function CountryPicker({
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
 
-  const selected = countries.find((c) => c.country_code === value) ?? null;
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return countries;
-    return countries.filter(
-      (c) => c.name.toLowerCase().includes(q) || c.currency_code.toLowerCase().includes(q)
-    );
-  }, [countries, query]);
+  const selected = countryFor(value);
+  const q = query.trim().toLowerCase();
+  const filtered = COUNTRIES.filter(
+    (c) => c.name.toLowerCase().includes(q) || c.currency_code.toLowerCase().includes(q)
+  );
 
   return (
     <View style={{ marginBottom: spacing.lg }}>
-      <Text style={styles.label}>{label}</Text>
+      <SectionLabel>{label}</SectionLabel>
       <Pressable style={styles.trigger} onPress={() => setOpen(true)}>
         <Text style={selected ? styles.triggerText : styles.triggerPlaceholder}>
-          {selected ? `${selected.name}` : 'Select a country'}
+          {selected ? selected.name : 'Select a country'}
         </Text>
         {selected ? <Text style={styles.currencyTag}>{selected.currency_code}</Text> : null}
       </Pressable>
@@ -81,13 +77,6 @@ export function CountryPicker({
 
 const createStyles = (c: Colors) =>
   StyleSheet.create({
-    label: {
-      ...type.label,
-      color: c.textMuted,
-      marginBottom: spacing.sm,
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
-    },
     trigger: {
       backgroundColor: c.surfaceRaised,
       borderRadius: radius.md,

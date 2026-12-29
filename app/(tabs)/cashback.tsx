@@ -1,18 +1,15 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Button, Card, ChipRow, EmptyState, ProgressBar, SectionLabel } from '../../src/components/ui';
 import {
   listCashbackClaims,
-  cashbackByCategory,
-  cashbackSummary,
   totalSpentNzd,
   updateCashbackStatus,
   type CashbackClaimRow,
-  type CashbackSummary,
 } from '../../src/db/repository';
-import type { Category, CashbackSource, CashbackStatus } from '../../src/db/types';
+import { CATEGORIES, type CashbackSource, type CashbackStatus } from '../../src/db/types';
 import { formatLongDate } from '../../src/lib/dates';
 import { formatNzd, round2 } from '../../src/lib/money';
 import { isPretrip } from '../../src/lib/pretrip';
@@ -22,17 +19,28 @@ import {
   cashbackValueLabel,
 } from '../../src/lib/cashback';
 import { useApp } from '../../src/hooks/useApp';
-import { Colors, radius, spacing, type } from '../../src/theme/theme';
+import { Colors, spacing, type } from '../../src/theme/theme';
 import { useTheme, useThemedStyles } from '../../src/theme/useTheme';
 
-type Filter = 'Pending' | 'Confirmed' | 'Cancelled' | 'All';
+type Filter = CashbackStatus | 'all';
 
-function statusFromFilter(f: Filter): CashbackStatus | null {
-  if (f === 'Pending') return 'pending';
-  if (f === 'Confirmed') return 'confirmed';
-  if (f === 'Cancelled') return 'cancelled';
-  return null;
-}
+const FILTERS: readonly Filter[] = ['pending', 'confirmed', 'cancelled', 'all'];
+
+/** The buttons on a claim, by the status it has now. */
+const CLAIM_ACTIONS: Record<
+  CashbackStatus,
+  { title: string; to: CashbackStatus; variant?: 'secondary' }[]
+> = {
+  pending: [
+    { title: 'Confirm', to: 'confirmed' },
+    { title: "Didn't land", to: 'cancelled', variant: 'secondary' },
+  ],
+  confirmed: [{ title: 'Mark pending', to: 'pending', variant: 'secondary' }],
+  cancelled: [
+    { title: 'Mark pending', to: 'pending', variant: 'secondary' },
+    { title: 'Confirm instead', to: 'confirmed' },
+  ],
+};
 
 export default function CashbackScreen() {
   const db = useSQLiteContext();
@@ -40,30 +48,22 @@ export default function CashbackScreen() {
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
 
-  const [filter, setFilter] = useState<Filter>('Pending');
+  const [filter, setFilter] = useState<Filter>('pending');
   const [claims, setClaims] = useState<CashbackClaimRow[]>([]);
-  const [summary, setSummary] = useState<CashbackSummary | null>(null);
-  const [byCategory, setByCategory] = useState<{ category: Category; total: number }[]>([]);
   const [tripSpend, setTripSpend] = useState(0);
 
   // Every claim on the trip, unfiltered; the filter chips narrow it in memory.
   const load = useCallback(async () => {
     if (!activeTrip) {
       setClaims([]);
-      setSummary(null);
-      setByCategory([]);
       setTripSpend(0);
       return;
     }
-    const [list, sum, cats, spent] = await Promise.all([
+    const [list, spent] = await Promise.all([
       listCashbackClaims(db, activeTrip.id),
-      cashbackSummary(db, activeTrip.id),
-      cashbackByCategory(db, activeTrip.id),
       totalSpentNzd(db, activeTrip.id),
     ]);
     setClaims(list);
-    setSummary(sum);
-    setByCategory(cats);
     setTripSpend(spent);
   }, [db, activeTrip]);
 
@@ -73,33 +73,9 @@ export default function CashbackScreen() {
     }, [load, revision])
   );
 
-  const items = useMemo(() => {
-    const status = statusFromFilter(filter);
-    // Keeps the listCashbackClaims order: pending first, newest first within each
-    // status.
-    return status === null ? claims : claims.filter((c) => c.status === status);
-  }, [claims, filter]);
-
-  const analytics = useMemo(() => {
-    if (!summary) return null;
-    const totalClaims =
-      summary.pending_count + summary.confirmed_count + summary.cancelled_count;
-    const settled = summary.confirmed_count + summary.cancelled_count;
-    const confirmRate = settled > 0 ? summary.confirmed_count / settled : null;
-    const expectedNzd = round2(summary.pending_nzd + summary.confirmed_nzd);
-    // tripSpend is already net of confirmed cashback; add it back for the rate base.
-    const grossSpend = tripSpend + summary.confirmed_nzd;
-    const cashbackRate =
-      grossSpend > 0 && summary.confirmed_nzd > 0
-        ? (summary.confirmed_nzd / grossSpend) * 100
-        : null;
-    return { totalClaims, confirmRate, expectedNzd, cashbackRate };
-  }, [summary, tripSpend]);
-
   async function setStatus(id: string, source: CashbackSource, status: CashbackStatus) {
     await updateCashbackStatus(db, id, source, status);
     refresh();
-    await load();
   }
 
   if (!activeTrip) {
@@ -110,63 +86,94 @@ export default function CashbackScreen() {
     );
   }
 
-  if (!summary || analytics?.totalClaims === 0) {
+  if (claims.length === 0) {
     return (
       <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
         <EmptyState
           title="No cashback yet"
-          subtitle="Tag an expense with the credit card, a ShopBack offer, or both and the claims show up here. Card cashback lands on its own; ShopBack offers wait for you to confirm them."
+          subtitle="Add card or ShopBack cashback on an expense."
         />
       </ScrollView>
     );
   }
+
+  const totalOf = (list: CashbackClaimRow[]) =>
+    round2(list.reduce((sum, c) => sum + c.amount_nzd, 0));
+  const pending = claims.filter((c) => c.status === 'pending');
+  const confirmed = claims.filter((c) => c.status === 'confirmed');
+  const cancelled = claims.filter((c) => c.status === 'cancelled');
+  const pendingNzd = totalOf(pending);
+  const confirmedNzd = totalOf(confirmed);
+
+  const byCategory = CATEGORIES.map((category) => ({
+    category,
+    total: totalOf(confirmed.filter((c) => c.expense.category === category)),
+  }))
+    .filter((c) => c.total > 0)
+    .sort((a, b) => b.total - a.total);
+
+  const settled = confirmed.length + cancelled.length;
+  // tripSpend is already net of confirmed cashback; add it back for the rate base.
+  const grossSpend = tripSpend + confirmedNzd;
+
+  // Keeps the listCashbackClaims order: pending first, newest first within each
+  // status.
+  const items = filter === 'all' ? claims : claims.filter((c) => c.status === filter);
+  const tints: Record<CashbackStatus, string> = {
+    pending: colors.warning,
+    confirmed: colors.success,
+    cancelled: colors.textFaint,
+  };
+  const claimCount = (n: number) => `${n} ${n === 1 ? 'claim' : 'claims'}`;
 
   const maxCat = Math.max(...byCategory.map((c) => c.total), 1);
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
       <View style={styles.statRow}>
-        <View style={styles.stat}>
+        <Card style={styles.stat}>
           <Text style={styles.statLabel}>Pending</Text>
           <Text style={[styles.statValue, { color: colors.warning }]}>
-            {formatNzd(summary.pending_nzd)}
+            {formatNzd(pendingNzd)}
           </Text>
-          <Text style={styles.statMeta}>{summary.pending_count} claims</Text>
-        </View>
-        <View style={styles.stat}>
+          <Text style={styles.statMeta}>{claimCount(pending.length)}</Text>
+        </Card>
+        <Card style={styles.stat}>
           <Text style={styles.statLabel}>Confirmed</Text>
           <Text style={[styles.statValue, { color: colors.success }]}>
-            {formatNzd(summary.confirmed_nzd)}
+            {formatNzd(confirmedNzd)}
           </Text>
-          <Text style={styles.statMeta}>{summary.confirmed_count} claims</Text>
-        </View>
+          <Text style={styles.statMeta}>{claimCount(confirmed.length)}</Text>
+        </Card>
       </View>
 
       <Card>
         <SectionLabel>Analytics</SectionLabel>
         <View style={styles.analyticsRow}>
           <Text style={styles.analyticsKey}>Expected (pending + confirmed)</Text>
-          <Text style={styles.analyticsVal}>{formatNzd(analytics!.expectedNzd)}</Text>
+          <Text style={styles.analyticsVal}>{formatNzd(pendingNzd + confirmedNzd)}</Text>
         </View>
-        {analytics!.confirmRate != null ? (
+        {settled > 0 ? (
           <View style={styles.analyticsRow}>
             <Text style={styles.analyticsKey}>Confirmation rate</Text>
             <Text style={styles.analyticsVal}>
-              {Math.round(analytics!.confirmRate * 100)}%
+              {Math.round((confirmed.length / settled) * 100)}%
             </Text>
           </View>
         ) : null}
-        {analytics!.cashbackRate != null ? (
+        {confirmedNzd > 0 && grossSpend > 0 ? (
           <View style={styles.analyticsRow}>
             <Text style={styles.analyticsKey}>Confirmed vs trip spend</Text>
-            <Text style={styles.analyticsVal}>{analytics!.cashbackRate.toFixed(1)}%</Text>
+            <Text style={styles.analyticsVal}>
+              {((confirmedNzd / grossSpend) * 100).toFixed(1)}%
+            </Text>
           </View>
         ) : null}
-        {summary.cancelled_count > 0 ? (
+        {cancelled.length > 0 ? (
           <View style={styles.analyticsRow}>
             <Text style={styles.analyticsKey}>Cancelled</Text>
             <Text style={[styles.analyticsVal, { color: colors.textFaint }]}>
-              {formatNzd(summary.cancelled_nzd)} · {summary.cancelled_count}
+              {formatNzd(totalOf(cancelled))} · {cancelled.length}
             </Text>
           </View>
         ) : null}
@@ -193,25 +200,15 @@ export default function CashbackScreen() {
 
       <SectionLabel>Claims</SectionLabel>
       <ChipRow
-        options={['Pending', 'Confirmed', 'Cancelled', 'All'] as const}
+        options={FILTERS}
         value={filter}
         onChange={setFilter}
-        colorFor={(v) =>
-          v === 'Pending'
-            ? colors.warning
-            : v === 'Confirmed'
-              ? colors.success
-              : v === 'Cancelled'
-                ? colors.textFaint
-                : colors.accent
-        }
+        labelFor={(v) => (v === 'all' ? 'All' : cashbackStatusLabel(v))}
+        colorFor={(v) => (v === 'all' ? colors.accent : tints[v])}
       />
 
       {items.length === 0 ? (
-        <EmptyState
-          title={filter === 'All' ? 'No claims' : `No ${filter.toLowerCase()} claims`}
-          subtitle="Try another filter, or add cashback on an expense."
-        />
+        <EmptyState title={`No ${filter} claims`} />
       ) : (
         items.map((claim) => {
           const { expense, status, source } = claim;
@@ -220,7 +217,7 @@ export default function CashbackScreen() {
           return (
             // A purchase claiming both schemes appears once per claim, so the
             // key has to carry the source as well as the expense.
-            <View key={`${expense.id}:${source}`} style={styles.claim}>
+            <Card key={`${expense.id}:${source}`} style={styles.claim}>
               <Pressable
                 style={styles.claimTop}
                 onPress={() => router.push(`/expense/${expense.id}`)}>
@@ -238,54 +235,25 @@ export default function CashbackScreen() {
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
                   <Text style={styles.claimNzd}>{formatNzd(claim.amount_nzd)}</Text>
-                  <Text
-                    style={[
-                      styles.statusBadge,
-                      status === 'pending' && { color: colors.warning },
-                      status === 'confirmed' && { color: colors.success },
-                      status === 'cancelled' && { color: colors.textFaint },
-                    ]}>
+                  <Text style={[styles.statusBadge, { color: tints[status] }]}>
                     {cashbackStatusLabel(status)}
                   </Text>
                 </View>
               </Pressable>
 
-              {status === 'pending' ? (
-                <View style={styles.actions}>
-                  <View style={{ flex: 1 }}>
+              <View style={styles.actions}>
+                {/* The server's status column is unchecked text, so allow for an unknown one. */}
+                {(CLAIM_ACTIONS[status] ?? CLAIM_ACTIONS.confirmed).map((action) => (
+                  <View key={action.to} style={{ flex: 1 }}>
                     <Button
-                      title="Confirm"
-                      onPress={() => setStatus(expense.id, source, 'confirmed')}
+                      title={action.title}
+                      variant={action.variant}
+                      onPress={() => setStatus(expense.id, source, action.to)}
                     />
                   </View>
-                  <View style={{ flex: 1 }}>
-                    <Button
-                      title="Didn't land"
-                      variant="secondary"
-                      onPress={() => setStatus(expense.id, source, 'cancelled')}
-                    />
-                  </View>
-                </View>
-              ) : (
-                <View style={styles.actions}>
-                  <View style={{ flex: 1 }}>
-                    <Button
-                      title="Mark pending"
-                      variant="secondary"
-                      onPress={() => setStatus(expense.id, source, 'pending')}
-                    />
-                  </View>
-                  {status === 'cancelled' ? (
-                    <View style={{ flex: 1 }}>
-                      <Button
-                        title="Confirm instead"
-                        onPress={() => setStatus(expense.id, source, 'confirmed')}
-                      />
-                    </View>
-                  ) : null}
-                </View>
-              )}
-            </View>
+                ))}
+              </View>
+            </Card>
           );
         })
       )}
@@ -298,14 +266,7 @@ const createStyles = (c: Colors) =>
     screen: { flex: 1, backgroundColor: c.bg },
     content: { padding: spacing.lg, paddingBottom: spacing.xxl * 2 },
     statRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
-    stat: {
-      flex: 1,
-      backgroundColor: c.surface,
-      borderRadius: radius.lg,
-      borderWidth: 1,
-      borderColor: c.border,
-      padding: spacing.lg,
-    },
+    stat: { flex: 1, marginBottom: 0 },
     statLabel: {
       ...type.label,
       color: c.textMuted,
@@ -332,14 +293,7 @@ const createStyles = (c: Colors) =>
     },
     catName: { ...type.label, color: c.text },
     catTotal: { ...type.label, color: c.textMuted },
-    claim: {
-      backgroundColor: c.surface,
-      borderRadius: radius.lg,
-      borderWidth: 1,
-      borderColor: c.border,
-      padding: spacing.lg,
-      marginTop: spacing.md,
-    },
+    claim: { marginTop: spacing.md, marginBottom: 0 },
     claimTop: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.md },
     claimTitle: { ...type.body, color: c.text, fontWeight: '600' },
     claimMeta: { ...type.caption, color: c.textFaint, marginTop: 2 },

@@ -1,4 +1,4 @@
-import NetInfo, { NetInfoState } from '@react-native-community/netinfo';
+import NetInfo, { useNetInfo } from '@react-native-community/netinfo';
 import { useSQLiteContext } from 'expo-sqlite';
 import {
   createContext,
@@ -37,14 +37,14 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState(0);
   const [lastPulledAt, setLastPulledAt] = useState<string | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
-  const [net, setNet] = useState<NetInfoState | null>(null);
+  const net = useNetInfo();
 
   // The pass under way, if any. Two at once would push the same rows twice.
   const running = useRef<Promise<SyncResult> | null>(null);
   const wifiOnly = settings.wifiOnlySync;
 
-  const online = net?.isConnected === true;
-  const onWifi = net?.type === 'wifi';
+  const online = net.isConnected === true;
+  const onWifi = net.type === 'wifi';
 
   const refreshStatus = useCallback(async () => {
     setPending(await countPendingChanges(db));
@@ -53,30 +53,24 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     refreshStatus();
-  }, [refreshStatus, settings.activeTripId, revision]);
-
-  useEffect(() => {
-    const unsub = NetInfo.addEventListener(setNet);
-    NetInfo.fetch().then(setNet);
-    return () => unsub();
-  }, []);
+  }, [refreshStatus, revision]);
 
   const syncNow = useCallback(
     async (trigger: SyncTrigger) => {
       if (!isSyncConfigured || !session || (trigger !== 'manual' && running.current)) {
-        return { ok: false, pushed: 0, pulled: 0, error: !session ? 'Not signed in' : undefined };
+        return { ok: false, pulled: 0, error: !session ? 'Not signed in' : undefined };
       }
 
       // Manual pull-to-refresh overrides the wifi-only preference: the user is
       // standing there asking for it, so honour the request.
       if (trigger !== 'manual') {
         const state = await NetInfo.fetch();
-        if (!state.isConnected) return { ok: false, pushed: 0, pulled: 0, error: 'Offline' };
+        if (!state.isConnected) return { ok: false, pulled: 0, error: 'Offline' };
         if (wifiOnly && state.type !== 'wifi') {
-          return { ok: false, pushed: 0, pulled: 0, error: 'Waiting for wifi' };
+          return { ok: false, pulled: 0, error: 'Waiting for wifi' };
         }
         // Another trigger may have started a pass while NetInfo was answering.
-        if (running.current) return { ok: false, pushed: 0, pulled: 0 };
+        if (running.current) return { ok: false, pulled: 0 };
       }
 
       // A manual sync waits its turn instead of being dropped: joining a trip
@@ -87,12 +81,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         setSyncing(true);
         const result = await runSync(db, settings.displayName);
         setLastError(result.ok ? null : (result.error ?? 'Sync failed'));
-        if (!result.ok && result.error) {
-          console.warn('[sync]', result.error);
-        }
         await refreshStatus();
-        // A pass can now pull rows and still report a push failure. Show what
-        // arrived rather than holding it back behind the error.
+        // Not gated on result.ok: a pass can pull rows and still fail a push.
         if (result.pulled > 0) refresh();
         return result;
       };
@@ -105,13 +95,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     [db, session, wifiOnly, settings.displayName, refreshStatus, refresh]
   );
 
-  // Reconnect. Fires when the phone finds wifi after a day with no signal.
   const wasConnected = useRef(false);
   useEffect(() => {
-    const connected = net?.isConnected === true;
-    if (connected && !wasConnected.current) syncNow('reconnect');
-    wasConnected.current = connected;
-  }, [net, syncNow]);
+    if (online && !wasConnected.current) syncNow('reconnect');
+    wasConnected.current = online;
+  }, [online, syncNow]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {

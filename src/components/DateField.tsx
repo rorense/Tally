@@ -8,6 +8,7 @@ import { formatLongDate, isValidDate, parseLocalDate, toLocalDate, todayLocal } 
 import { Colors, radius, spacing, type } from '../theme/theme';
 import { useTheme, useThemedStyles } from '../theme/useTheme';
 import { BottomSheet } from './BottomSheet';
+import { SectionLabel } from './ui';
 
 /** Native date picker over a local YYYY-MM-DD string, which keeps it timezone-safe. */
 export function DateField({
@@ -17,7 +18,6 @@ export function DateField({
   hint,
   minimumDate,
   maximumDate,
-  disabled = false,
 }: {
   label: string;
   value: string;
@@ -25,7 +25,6 @@ export function DateField({
   hint?: string;
   minimumDate?: string;
   maximumDate?: string;
-  disabled?: boolean;
 }) {
   const [iosOpen, setIosOpen] = useState(false);
   const [iosDraft, setIosDraft] = useState(() =>
@@ -41,17 +40,13 @@ export function DateField({
   const max = maximumDate && isValidDate(maximumDate) ? parseLocalDate(maximumDate) : undefined;
 
   function openPicker() {
-    if (disabled) return;
     if (Platform.OS === 'android') {
       DateTimePickerAndroid.open({
         value: selected,
         mode: 'date',
-        display: 'default',
         minimumDate: min,
         maximumDate: max,
-        onValueChange: (_event, date) => {
-          if (date) onChange(toLocalDate(date));
-        },
+        onValueChange: (_event, date) => onChange(toLocalDate(date)),
       });
       return;
     }
@@ -61,23 +56,16 @@ export function DateField({
 
   return (
     <View style={{ marginBottom: spacing.lg }}>
-      <Text style={styles.label}>{label}</Text>
+      <SectionLabel>{label}</SectionLabel>
       <Pressable
         onPress={openPicker}
-        disabled={disabled}
-        style={[styles.trigger, disabled && styles.triggerDisabled]}
+        style={styles.trigger}
         accessibilityRole="button"
-        accessibilityState={{ disabled }}
         accessibilityLabel={`${label}, ${display}`}>
-        <Text
-          style={[
-            styles.triggerText,
-            !isValidDate(value) && styles.placeholder,
-            disabled && styles.triggerTextDisabled,
-          ]}>
+        <Text style={[styles.triggerText, !isValidDate(value) && styles.placeholder]}>
           {display}
         </Text>
-        {!disabled ? <Text style={styles.chevron}>{'\u25BE'}</Text> : null}
+        <Text style={styles.chevron}>{'\u25BE'}</Text>
       </Pressable>
       {hint ? <Text style={styles.hint}>{hint}</Text> : null}
 
@@ -108,9 +96,7 @@ export function DateField({
             textColor={colors.text}
             minimumDate={min}
             maximumDate={max}
-            onValueChange={(_event, date) => {
-              if (date) setIosDraft(date);
-            }}
+            onValueChange={(_event, date) => setIosDraft(date)}
           />
         </BottomSheet>
       ) : null}
@@ -120,13 +106,6 @@ export function DateField({
 
 const createStyles = (c: Colors) =>
   StyleSheet.create({
-    label: {
-      ...type.label,
-      color: c.textMuted,
-      marginBottom: spacing.sm,
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
-    },
     trigger: {
       backgroundColor: c.surfaceRaised,
       borderRadius: radius.md,
@@ -138,9 +117,7 @@ const createStyles = (c: Colors) =>
       alignItems: 'center',
       justifyContent: 'space-between',
     },
-    triggerDisabled: { opacity: 0.55 },
     triggerText: { color: c.text, fontSize: 16, flex: 1 },
-    triggerTextDisabled: { color: c.textFaint },
     placeholder: { color: c.textFaint },
     chevron: { color: c.textFaint, fontSize: 16, marginLeft: spacing.sm },
     hint: { ...type.caption, color: c.textFaint, marginTop: spacing.xs },

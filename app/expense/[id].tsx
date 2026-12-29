@@ -1,10 +1,19 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Alert, StyleSheet, Switch, Text, View } from 'react-native';
 import { CountryPicker } from '../../src/components/CountryPicker';
 import { DateField } from '../../src/components/DateField';
-import { Button, Card, ChipRow, Field, Screen, SectionLabel } from '../../src/components/ui';
+import {
+  Button,
+  Card,
+  ChipRow,
+  EmptyState,
+  Field,
+  Screen,
+  SectionLabel,
+} from '../../src/components/ui';
+import { COUNTRIES } from '../../src/db/countries';
 import {
   createExpense,
   deleteExpense,
@@ -17,13 +26,20 @@ import {
 import {
   CATEGORIES,
   type Category,
-  type Country,
   type Expense,
   type CashbackType,
   type TripMember,
 } from '../../src/db/types';
 import { isValidDate, nowIso, todayLocal } from '../../src/lib/dates';
-import { convertToNzd, formatMoney, formatNzd, fxFeeNzd, parseAmount, parsePercent } from '../../src/lib/money';
+import {
+  convertToNzd,
+  formatMoney,
+  formatNzd,
+  fxFeeNzd,
+  MAX_FEE_PCT,
+  parseAmount,
+  parsePercent,
+} from '../../src/lib/money';
 import { isRateStale, rateAgeLabel } from '../../src/lib/fx';
 import {
   cashbackClaims,
@@ -33,29 +49,14 @@ import {
 } from '../../src/lib/cashback';
 import { useApp } from '../../src/hooks/useApp';
 import { useAuth } from '../../src/hooks/useAuth';
-import { useCountries } from '../../src/hooks/useCountries';
 import { useRates } from '../../src/hooks/useRates';
-import { Colors, onFill, radius, spacing, type } from '../../src/theme/theme';
+import { Colors, radius, spacing, type } from '../../src/theme/theme';
 import { useTheme, useThemedStyles } from '../../src/theme/useTheme';
 
 /** The card is a separate switch, not a fourth mode: one purchase can earn from both. */
 type ShopbackMode = 'None' | 'Flat' | '%';
 
 const SHOPBACK_MODES = ['None', 'Flat', '%'] as const;
-
-function shopbackType(m: ShopbackMode): Exclude<CashbackType, 'card'> | null {
-  if (m === 'Flat') return 'flat';
-  if (m === '%') return 'percent';
-  return null;
-}
-
-/** Percentages cannot exceed the spend; a flat offer is just an amount. */
-function overHundred(type: CashbackType, value: number): boolean {
-  return type !== 'flat' && value > 100;
-}
-
-/** Cards charge 1-3%. Anything past this is a typo, not a bank. */
-const MAX_FEE_PCT = 15;
 
 /**
  * What a claim is worth at the rate this expense is being saved at, or null
@@ -68,7 +69,9 @@ function previewClaim(
   rate: number | null
 ): { amountLocal: number; amountNzd: number | null } | null {
   if (!type || expenseAmount === null || value === null) return null;
-  if (value <= 0 || overHundred(type, value)) return null;
+  if (value <= 0) return null;
+  // Percentages cannot exceed the spend; a flat offer is just an amount.
+  if (type !== 'flat' && value > 100) return null;
   const amountLocal = computeCashbackAmount(expenseAmount, type, value);
   if (rate === null) return { amountLocal, amountNzd: null };
   return { amountLocal, amountNzd: computeCashbackNzd(amountLocal, rate) };
@@ -77,7 +80,6 @@ function previewClaim(
 export default function ExpenseScreen() {
   const db = useSQLiteContext();
   const { activeTrip, settings, refresh } = useApp();
-  const { countries } = useCountries();
   const { rateFor } = useRates();
   const { userId } = useAuth();
   const params = useLocalSearchParams<{ id: string }>();
@@ -111,9 +113,6 @@ export default function ExpenseScreen() {
   const [saving, setSaving] = useState(false);
   // Set at once, unlike state, so a second tap cannot slip in and save twice.
   const savingRef = useRef(false);
-  // Tracks the date we last applied an itinerary leg for, so changing the date
-  // re-infers country, but opening a fresh form keeps the last-used country.
-  const lastAppliedDate = useRef<string | null>(null);
   // Remembers country/currency/leg when toggling Pretrip on, so turning it
   // off restores the trip-day defaults instead of leaving NZ stuck on.
   const beforePretrip = useRef<{
@@ -166,26 +165,20 @@ export default function ExpenseScreen() {
         setCardValue(card?.value != null ? String(card.value) : '');
         setSbMode(shopback ? (shopback.type === 'flat' ? 'Flat' : '%') : 'None');
         setSbValue(shopback?.value != null ? String(shopback.value) : '');
-        lastAppliedDate.current = e.local_date;
-      } else {
-        const today = todayLocal();
-        if (activeTripId) {
-          const latest = await getLatestExpense(db, activeTripId);
+      } else if (activeTripId) {
+        const latest = await getLatestExpense(db, activeTripId);
+        if (cancelled) return;
+        if (latest) {
+          setCountryCode(latest.country_code);
+          setCurrency(latest.currency);
+          setLegId(latest.leg_id);
+        } else {
+          const leg = await findLegForDate(db, activeTripId, todayLocal());
           if (cancelled) return;
-          if (latest) {
-            setCountryCode(latest.country_code);
-            setCurrency(latest.currency);
-            setLegId(latest.leg_id);
-            lastAppliedDate.current = today;
-          } else {
-            const leg = await findLegForDate(db, activeTripId, today);
-            if (cancelled) return;
-            if (leg) {
-              setLegId(leg.id);
-              setCountryCode(leg.country_code);
-              setCurrency(leg.currency_code);
-            }
-            lastAppliedDate.current = today;
+          if (leg) {
+            setLegId(leg.id);
+            setCountryCode(leg.country_code);
+            setCurrency(leg.currency_code);
           }
         }
       }
@@ -202,24 +195,14 @@ export default function ExpenseScreen() {
   }, [isNew, userId]);
 
   /** Changing a new expense's date re-infers the country; opening the form keeps the last one. */
-  const applyLegForDate = useCallback(
-    async (nextDate: string) => {
-      if (!activeTripId || !isValidDate(nextDate)) return;
-      const leg = await findLegForDate(db, activeTripId, nextDate);
-      if (!leg) return;
-      setLegId(leg.id);
-      setCountryCode(leg.country_code);
-      setCurrency(leg.currency_code);
-    },
-    [db, activeTripId]
-  );
-
-  useEffect(() => {
-    if (!loaded || !isNew || isPretrip) return;
-    if (lastAppliedDate.current === date) return;
-    lastAppliedDate.current = date;
-    applyLegForDate(date);
-  }, [loaded, isNew, isPretrip, date, applyLegForDate]);
+  async function applyLegForDate(nextDate: string) {
+    if (!activeTripId || !isValidDate(nextDate)) return;
+    const leg = await findLegForDate(db, activeTripId, nextDate);
+    if (!leg) return;
+    setLegId(leg.id);
+    setCountryCode(leg.country_code);
+    setCurrency(leg.currency_code);
+  }
 
   function setPretrip(next: boolean) {
     if (next && !isPretrip) {
@@ -234,7 +217,7 @@ export default function ExpenseScreen() {
         setCountryCode(prev.countryCode);
         setCurrency(prev.currency);
         setLegId(prev.legId);
-      } else if (isValidDate(date)) {
+      } else {
         applyLegForDate(date);
       }
     }
@@ -264,7 +247,7 @@ export default function ExpenseScreen() {
   const parsedCardValue = parsePercent(cardValue);
   const parsedSbValue = sbMode === '%' ? parsePercent(sbValue) : parseAmount(sbValue);
   const parsedFeeValue = parsePercent(feeValue);
-  const sbType = shopbackType(sbMode);
+  const sbType = sbMode === 'Flat' ? 'flat' : sbMode === '%' ? 'percent' : null;
 
   /**
    * The fee this expense will be saved with, or null for none. The preview and
@@ -273,19 +256,21 @@ export default function ExpenseScreen() {
    */
   const feePct = feeOn && parsedFeeValue !== null && parsedFeeValue > 0 ? parsedFeeValue : null;
 
-  const nzdPreview = useMemo(() => {
-    if (parsedAmount === null || effectiveRate === null) return null;
-    if (
-      existing &&
-      keptRate !== null &&
-      existing.amount === parsedAmount &&
-      existing.currency === currency &&
-      existing.fx_fee_pct === feePct
-    ) {
-      return existing.amount_nzd;
-    }
-    return convertToNzd(parsedAmount, effectiveRate, feePct ?? 0);
-  }, [parsedAmount, effectiveRate, feePct, existing, keptRate, currency]);
+  // Saving without changing the amount, currency or fee must not rewrite history.
+  // Rows from before the fee was recorded have a null fee with the old markup
+  // inside `amount_nzd`, and recomputing would drop it.
+  const unchanged =
+    existing !== null &&
+    keptRate !== null &&
+    existing.amount === parsedAmount &&
+    existing.fx_fee_pct === feePct;
+
+  const nzdPreview =
+    parsedAmount === null || effectiveRate === null
+      ? null
+      : unchanged
+        ? existing.amount_nzd
+        : convertToNzd(parsedAmount, effectiveRate, feePct ?? 0);
 
   const feeNzdPreview =
     nzdPreview !== null && parsedAmount !== null && effectiveRate !== null && feePct !== null
@@ -312,46 +297,28 @@ export default function ExpenseScreen() {
     if (!isPretrip && !countryCode) {
       return Alert.alert('Country required', 'Pick where you spent it.');
     }
-    if (!isPretrip && !isValidDate(date)) {
-      return Alert.alert('Check the date', 'Use a real YYYY-MM-DD date.');
-    }
-    if (effectiveRate === null) {
+    if (effectiveRate === null || nzdPreview === null) {
       return Alert.alert(
         'No rate yet',
         `No cached rate for ${currency}. Connect once to fetch rates, or enter the amount in a currency you already have a rate for.`
       );
     }
-    if (feeOn) {
-      if (parsedFeeValue === null || parsedFeeValue <= 0) {
-        return Alert.alert('Conversion fee', 'Enter the card’s conversion fee percentage.');
-      }
-      if (parsedFeeValue > MAX_FEE_PCT) {
-        return Alert.alert('Conversion fee', `Fee must be ${MAX_FEE_PCT}% or less.`);
-      }
+    if (feeOn && (feePct === null || feePct > MAX_FEE_PCT)) {
+      return Alert.alert(
+        'Conversion fee',
+        `Enter a percentage above 0, up to ${MAX_FEE_PCT}.`
+      );
     }
-    const savedFeePct = feeOn ? parsedFeeValue! : null;
-
-    if (cardOn) {
-      if (parsedCardValue === null || parsedCardValue <= 0) {
-        return Alert.alert('Card cashback', 'Enter the card’s cashback percentage.');
-      }
-      if (overHundred('card', parsedCardValue)) {
-        return Alert.alert('Card cashback', 'Percentage must be 100 or less.');
-      }
+    if (cardOn && !cardPreview) {
+      return Alert.alert('Card cashback', 'Enter a percentage above 0, up to 100.');
     }
-
-    if (sbType) {
-      if (parsedSbValue === null || parsedSbValue <= 0) {
-        return Alert.alert(
-          'ShopBack cashback',
-          sbType === 'flat'
-            ? 'Enter the flat cashback amount.'
-            : 'Enter the cashback percentage.'
-        );
-      }
-      if (overHundred(sbType, parsedSbValue)) {
-        return Alert.alert('ShopBack cashback', 'Percentage must be 100 or less.');
-      }
+    if (sbType && !sbPreview) {
+      return Alert.alert(
+        'ShopBack cashback',
+        sbType === 'flat'
+          ? 'Enter the flat cashback amount.'
+          : 'Enter a percentage above 0, up to 100.'
+      );
     }
 
     const cashbackFields = cashbackColumns(
@@ -365,18 +332,6 @@ export default function ExpenseScreen() {
       nowIso()
     );
 
-    // Reopening an expense and saving without changing the amount, the currency
-    // or the fee must not rewrite history. That covers rows logged before the
-    // fee was recorded at all: their `amount_nzd` holds whatever the old global
-    // markup was, the tick reads as off, and saving leaves the figure alone
-    // rather than silently converting them at today's mid-market rate.
-    const unchanged =
-      existing !== null &&
-      keptRate !== null &&
-      existing.amount === parsedAmount &&
-      existing.currency === currency &&
-      existing.fx_fee_pct === savedFeePct;
-
     const payload = {
       trip_id: activeTrip.id,
       leg_id: isPretrip ? null : legId,
@@ -384,13 +339,11 @@ export default function ExpenseScreen() {
       category,
       description: description.trim(),
       amount: parsedAmount,
-      currency: isPretrip ? currency || 'NZD' : currency,
+      currency,
       // Frozen at entry time so past totals never shift when rates move.
       rate_to_nzd: effectiveRate,
-      amount_nzd: unchanged
-        ? existing.amount_nzd
-        : convertToNzd(parsedAmount, effectiveRate, savedFeePct ?? 0),
-      fx_fee_pct: savedFeePct,
+      amount_nzd: nzdPreview,
+      fx_fee_pct: feePct,
       spent_at: existing?.spent_at ?? nowIso(),
       // Pretrip keeps a date for the NOT NULL column; grouping uses is_pretrip.
       local_date: isValidDate(date) ? date : activeTrip.start_date,
@@ -437,9 +390,7 @@ export default function ExpenseScreen() {
   if (!activeTrip) {
     return (
       <Screen>
-        <Card>
-          <Text style={styles.noTrip}>Create a trip before logging expenses.</Text>
-        </Card>
+        <EmptyState title="Create a trip before logging expenses." />
       </Screen>
     );
   }
@@ -488,8 +439,7 @@ export default function ExpenseScreen() {
           <View style={{ flex: 1 }}>
             <Text style={styles.switchLabel}>Conversion fee</Text>
             <Text style={styles.switchHint}>
-              The card charged a foreign transaction fee. Added to the NZD total; cashback is
-              still worked out on the pre-fee amount.
+              Adds your card’s foreign transaction fee to the NZD total.
             </Text>
           </View>
           <Switch
@@ -548,21 +498,19 @@ export default function ExpenseScreen() {
           <DateField
             label="Date"
             value={date}
-            onChange={setDate}
+            onChange={(next) => {
+              setDate(next);
+              if (isNew && next !== date) applyLegForDate(next);
+            }}
             minimumDate={activeTrip.start_date}
             maximumDate={activeTrip.end_date}
-            hint={
-              isNew
-                ? 'Defaults to your last country. Changing the date re-checks the itinerary.'
-                : undefined
-            }
+            hint={isNew ? 'Changing the date can change the country and currency.' : undefined}
           />
         ) : null}
 
         {!isPretrip ? (
           <CountryPicker
             label="Country"
-            countries={countries}
             value={countryCode}
             onChange={(c) => {
               setCountryCode(c.country_code);
@@ -575,7 +523,7 @@ export default function ExpenseScreen() {
 
         <SectionLabel>Currency</SectionLabel>
         <ChipRow
-          options={currencyOptions(countries, currency)}
+          options={currencyOptions(currency)}
           value={currency}
           onChange={setCurrency}
         />
@@ -632,11 +580,6 @@ export default function ExpenseScreen() {
               onChangeText={setSbValue}
               placeholder={sbMode === 'Flat' ? '0.00' : '5'}
               keyboardType="decimal-pad"
-              hint={
-                sbMode === 'Flat'
-                  ? 'Flat amount ShopBack will credit for this purchase.'
-                  : 'Percentage of the spend ShopBack returns.'
-              }
               containerStyle={{ marginBottom: spacing.sm }}
             />
             {sbPreview ? (
@@ -653,22 +596,16 @@ export default function ExpenseScreen() {
       {members.length > 1 ? (
         <Card>
           <SectionLabel>Paid by</SectionLabel>
-          <View style={styles.payerRow}>
-            {members.map((m) => {
-              const active = m.user_id === paidBy;
-              return (
-                <Pressable
-                  key={m.id}
-                  onPress={() => setPaidBy(m.user_id)}
-                  style={[styles.payer, active && styles.payerActive]}>
-                  <Text style={[styles.payerText, active && { color: onFill(colors.accent) }]}>
-                    {m.display_name || 'Traveller'}
-                    {m.user_id === userId ? ' (you)' : ''}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <ChipRow
+            options={members.map((m) => m.user_id)}
+            value={paidBy}
+            onChange={setPaidBy}
+            labelFor={(id) =>
+              `${members.find((m) => m.user_id === id)?.display_name || 'Traveller'}${
+                id === userId ? ' (you)' : ''
+              }`
+            }
+          />
         </Card>
       ) : null}
 
@@ -688,10 +625,10 @@ export default function ExpenseScreen() {
   );
 }
 
-/** Currencies present in the seed list, with the current one guaranteed first. */
-function currencyOptions(countries: Country[], current: string): string[] {
+/** Every country's currency, with the current one guaranteed first. */
+function currencyOptions(current: string): string[] {
   const set = new Set<string>([current, 'EUR', 'GBP', 'CHF', 'NZD']);
-  for (const c of countries) set.add(c.currency_code);
+  for (const c of COUNTRIES) set.add(c.currency_code);
   return Array.from(set);
 }
 
@@ -721,16 +658,4 @@ const createStyles = (c: Colors) =>
     feeRow: { marginTop: spacing.lg, marginBottom: 0 },
     switchLabel: { ...type.body, color: c.text },
     switchHint: { ...type.caption, color: c.textFaint, marginTop: 2 },
-    payerRow: { flexDirection: 'row', gap: spacing.sm, flexWrap: 'wrap' },
-    payer: {
-      paddingHorizontal: spacing.lg,
-      paddingVertical: spacing.sm + 2,
-      borderRadius: radius.pill,
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.surfaceRaised,
-    },
-    payerActive: { backgroundColor: c.accent, borderColor: c.accent },
-    payerText: { ...type.label, color: c.textMuted },
-    noTrip: { ...type.body, color: c.textMuted, textAlign: 'center' },
   });

@@ -13,9 +13,8 @@ import {
 import { Colors, onFill, radius, spacing, type } from '../theme/theme';
 import { useTheme, useThemedStyles } from '../theme/useTheme';
 
-export function Screen({ children, scroll = true }: { children?: ReactNode; scroll?: boolean }) {
+export function Screen({ children }: { children?: ReactNode }) {
   const styles = useThemedStyles(createStyles);
-  if (!scroll) return <View style={styles.screen}>{children}</View>;
   return (
     <ScrollView
       style={styles.screen}
@@ -61,7 +60,6 @@ export function Field({
   label,
   hint,
   containerStyle,
-  revealable,
   secureTextEntry,
   style,
   ...props
@@ -69,25 +67,25 @@ export function Field({
   label?: string;
   hint?: string;
   containerStyle?: ViewStyle;
-  /** Show a Show/Hide control when used with secureTextEntry. */
-  revealable?: boolean;
 }) {
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
   const [revealed, setRevealed] = useState(false);
-  const hide = Boolean(secureTextEntry) && !(revealable && revealed);
+  const input = (
+    <TextInput
+      placeholderTextColor={colors.textFaint}
+      {...props}
+      secureTextEntry={secureTextEntry && !revealed}
+      style={[styles.input, secureTextEntry && styles.inputInRow, style]}
+    />
+  );
 
   return (
     <View style={[{ marginBottom: spacing.lg }, containerStyle]}>
       {label ? <Text style={styles.fieldLabel}>{label}</Text> : null}
-      {revealable ? (
+      {secureTextEntry ? (
         <View style={styles.inputRow}>
-          <TextInput
-            placeholderTextColor={colors.textFaint}
-            {...props}
-            secureTextEntry={hide}
-            style={[styles.inputBare, style]}
-          />
+          {input}
           <Pressable
             onPress={() => setRevealed((r) => !r)}
             hitSlop={8}
@@ -97,12 +95,7 @@ export function Field({
           </Pressable>
         </View>
       ) : (
-        <TextInput
-          placeholderTextColor={colors.textFaint}
-          {...props}
-          secureTextEntry={secureTextEntry}
-          style={[styles.input, style]}
-        />
+        input
       )}
       {hint ? <Text style={styles.hint}>{hint}</Text> : null}
     </View>
@@ -144,7 +137,6 @@ export function Button({
         <Text
           style={[
             styles.buttonText,
-            variant === 'primary' && styles.buttonTextPrimary,
             variant === 'secondary' && styles.buttonTextSecondary,
             variant === 'danger' && styles.buttonTextDanger,
           ]}>
@@ -161,11 +153,14 @@ export function ChipRow<T extends string>({
   value,
   onChange,
   colorFor,
+  labelFor,
 }: {
   options: readonly T[];
   value: T | null;
   onChange: (v: T) => void;
   colorFor?: (v: T) => string;
+  /** What a chip reads, when the option itself is not the text to show. */
+  labelFor?: (v: T) => string;
 }) {
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
@@ -173,6 +168,8 @@ export function ChipRow<T extends string>({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      // Otherwise the first tap with the keyboard open only closes the keyboard.
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ gap: spacing.sm, paddingVertical: spacing.xs }}>
       {options.map((opt) => {
         const active = opt === value;
@@ -181,8 +178,12 @@ export function ChipRow<T extends string>({
           <Pressable
             key={opt}
             onPress={() => onChange(opt)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
             style={[styles.chip, active && { backgroundColor: tint, borderColor: tint }]}>
-            <Text style={[styles.chipText, active && { color: onFill(tint) }]}>{opt}</Text>
+            <Text style={[styles.chipText, active && { color: onFill(tint) }]}>
+              {labelFor?.(opt) ?? opt}
+            </Text>
           </Pressable>
         );
       })}
@@ -260,13 +261,7 @@ const createStyles = (c: Colors) =>
       borderColor: c.border,
       paddingRight: spacing.md,
     },
-    inputBare: {
-      flex: 1,
-      paddingHorizontal: spacing.lg,
-      paddingVertical: spacing.md,
-      color: c.text,
-      fontSize: 16,
-    },
+    inputInRow: { flex: 1, borderWidth: 0, backgroundColor: 'transparent' },
     reveal: { ...type.label, color: c.accent, paddingHorizontal: spacing.sm },
     hint: { ...type.caption, color: c.textFaint, marginTop: spacing.xs },
     button: {
@@ -279,7 +274,6 @@ const createStyles = (c: Colors) =>
     buttonSecondary: { backgroundColor: 'transparent', borderWidth: 1, borderColor: c.border },
     buttonDanger: { backgroundColor: c.danger },
     buttonText: { ...type.heading, color: onFill(c.accent) },
-    buttonTextPrimary: { color: onFill(c.accent) },
     buttonTextSecondary: { color: c.text },
     buttonTextDanger: { color: onFill(c.danger) },
     chip: {

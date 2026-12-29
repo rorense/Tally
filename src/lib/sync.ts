@@ -54,7 +54,6 @@ const PULL_PAGE_SIZE = 500;
 
 export interface SyncResult {
   ok: boolean;
-  pushed: number;
   pulled: number;
   error?: string;
 }
@@ -143,13 +142,13 @@ async function pushTable(
   db: SQLiteDatabase,
   table: SyncedTable,
   displayName = ''
-): Promise<number> {
-  if (!supabase) return 0;
+): Promise<void> {
+  if (!supabase) return;
 
   const dirtyRows = await db.getAllAsync<Record<string, unknown>>(
     `SELECT * FROM ${table} WHERE dirty = 1`
   );
-  if (dirtyRows.length === 0) return 0;
+  if (dirtyRows.length === 0) return;
 
   if (table === 'trips') {
     // Plain upsert needs INSERT+UPDATE RLS. A new trip fails the UPDATE check
@@ -158,7 +157,6 @@ async function pushTable(
     // One trip per request already, so a rejected one is recorded and the rest
     // are still attempted. Throwing here instead would let a single trip the
     // server will not take stop every other trip on the phone from syncing.
-    let pushedTrips = 0;
     let tripProblem: string | undefined;
     for (const row of dirtyRows) {
       const payload = normaliseForPostgres(row);
@@ -180,10 +178,9 @@ async function pushTable(
         extra.join_code = stamped.join_code;
       }
       await queueWrite(() => stampPushedRow(db, table, row, stamped.updated_at ?? null, extra));
-      pushedTrips += 1;
     }
     if (tripProblem) throw new Error(tripProblem);
-    return pushedTrips;
+    return;
   }
 
   const payload = dirtyRows.map(normaliseForPostgres);
@@ -205,19 +202,16 @@ async function pushTable(
   // One transaction for the lot, as the pull does: a commit per row adds up on
   // a first push. Every stamp is guarded on `updated_at`, and the server copy
   // is already written, so a rollback only leaves rows dirty for the next pass.
-  let pushed = 0;
   await writeTransaction(db, async () => {
     for (const row of dirtyRows) {
       const remote = serverRows.get(matchKey(row, naturalKey));
       if (!remote) continue;
       const serverUpdatedAt = typeof remote.updated_at === 'string' ? remote.updated_at : null;
       await stampPushedRow(db, table, row, serverUpdatedAt);
-      pushed += 1;
     }
   });
 
   if (problem) throw new Error(problem);
-  return pushed;
 }
 
 /**
@@ -372,7 +366,6 @@ async function resetWatermarkOnAccountChange(
   if (previous === userId) return;
 
   await setSyncState(db, LAST_PULLED_KEY, '');
-  await setSyncState(db, FULL_PULL_KEY, '1');
   await setSyncState(db, LAST_USER_KEY, userId);
 }
 
@@ -391,7 +384,7 @@ async function serverNow(): Promise<string | null> {
 
 /** One full sync pass: push, then pull. `applyRemoteRows` never overwrites a dirty row. */
 export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<SyncResult> {
-  if (!supabase) return { ok: false, pushed: 0, pulled: 0, error: 'Sync not configured' };
+  if (!supabase) return { ok: false, pulled: 0, error: 'Sync not configured' };
 
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
   const session = sessionData.session;
@@ -401,10 +394,9 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
     const error = isAuthRetryableFetchError(sessionError)
       ? 'Could not reach the server. Your changes are safe on this phone and will sync later.'
       : 'Not signed in';
-    return { ok: false, pushed: 0, pulled: 0, error };
+    return { ok: false, pulled: 0, error };
   }
 
-  let pushed = 0;
   let pulled = 0;
 
   try {
@@ -418,7 +410,7 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
     const problems: string[] = [];
     for (const table of SYNCED_TABLES) {
       try {
-        pushed += await pushTable(db, table, displayName);
+        await pushTable(db, table, displayName);
       } catch (e) {
         problems.push(e instanceof Error ? e.message : `push ${table} failed`);
       }
@@ -436,7 +428,7 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
     // Writing a fresh one here would tell the next account that this empty
     // database had already seen every row up to now.
     if ((await currentUserId()) !== session.user.id) {
-      return { ok: false, pushed, pulled, error: 'Signed out during sync' };
+      return { ok: false, pulled, error: 'Signed out during sync' };
     }
 
     // Moves only once every pull has landed, so a failed pull is retried; failed
@@ -459,11 +451,10 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
       problems.push('Could not read the server clock, so the next sync will re-check everything.');
     }
 
-    return { ok: problems.length === 0, pushed, pulled, error: problems[0] };
+    return { ok: problems.length === 0, pulled, error: problems[0] };
   } catch (e) {
     return {
       ok: false,
-      pushed,
       pulled,
       error: e instanceof Error ? e.message : 'Sync failed',
     };
@@ -481,9 +472,7 @@ export async function runSync(db: SQLiteDatabase, displayName = ''): Promise<Syn
  */
 export async function clearAccountData(db: SQLiteDatabase): Promise<void> {
   await writeTransaction(db, async () => {
-    // Children first. Nothing here declares a foreign key, but the order costs
-    // nothing and keeps the intent legible.
-    for (const table of [...SYNCED_TABLES].reverse()) {
+    for (const table of SYNCED_TABLES) {
       await db.runAsync(`DELETE FROM ${table}`);
     }
     await db.runAsync('DELETE FROM sync_state');

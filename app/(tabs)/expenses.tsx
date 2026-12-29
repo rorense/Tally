@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { ChipRow, EmptyState } from '../../src/components/ui';
 import { listExpenses, listUsedCountryCodes } from '../../src/db/repository';
+import { countryFor } from '../../src/db/countries';
 import {
   CATEGORIES,
   type CashbackStatus,
@@ -26,14 +27,12 @@ import {
   confirmedCashbackNzd,
 } from '../../src/lib/cashback';
 import { useApp } from '../../src/hooks/useApp';
-import { useCountries } from '../../src/hooks/useCountries';
 import { Colors, onFill, radius, spacing, type } from '../../src/theme/theme';
 import { useTheme, useThemedStyles } from '../../src/theme/useTheme';
 
 export default function ExpensesScreen() {
   const db = useSQLiteContext();
   const { activeTrip, revision } = useApp();
-  const { countryFor } = useCountries();
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
 
@@ -107,10 +106,10 @@ export default function ExpensesScreen() {
         />
 
         <ChipRow
-          options={['All', ...CATEGORIES] as const}
+          options={['All', ...CATEGORIES]}
           value={category ?? 'All'}
-          onChange={(v) => setCategory(v === 'All' ? null : (v as Category))}
-          colorFor={(v) => (v === 'All' ? colors.accent : colors.category[v as Category])}
+          onChange={(v) => setCategory(v === 'All' ? null : v)}
+          colorFor={(v) => (v === 'All' ? colors.accent : colors.category[v])}
         />
 
         {usedCountries.length > 1 || countryCode ? (
@@ -131,11 +130,8 @@ export default function ExpensesScreen() {
         stickySectionHeadersEnabled={false}
         ListEmptyComponent={
           <EmptyState
-            title="Nothing here"
-            subtitle={
-              search || category || countryCode
-                ? 'No expenses match those filters.'
-                : 'Tap the button below to log your first purchase.'
+            title={
+              search || category || countryCode ? 'No matching expenses' : 'No expenses yet'
             }
           />
         }
@@ -168,7 +164,7 @@ export default function ExpensesScreen() {
             );
           const confirmedNzd = totalFor('confirmed');
           const pendingNzd = totalFor('pending');
-          const declinedNzd = totalFor('cancelled');
+          const cancelledNzd = totalFor('cancelled');
           return (
             <Pressable style={styles.row} onPress={() => router.push(`/expense/${item.id}`)}>
               <View style={[styles.bar, { backgroundColor: colors.category[item.category] }]} />
@@ -195,9 +191,9 @@ export default function ExpensesScreen() {
                   </Text>
                 ) : null}
                 {/* Only worth a line of its own when nothing else came back. */}
-                {confirmedNzd === 0 && pendingNzd === 0 && declinedNzd > 0 ? (
+                {confirmedNzd === 0 && pendingNzd === 0 && cancelledNzd > 0 ? (
                   <Text style={[styles.cashback, { color: colors.textFaint }]}>
-                    {formatNzd(declinedNzd)} declined
+                    {formatNzd(cancelledNzd)} cancelled
                   </Text>
                 ) : null}
                 {item.currency !== 'NZD' ? (

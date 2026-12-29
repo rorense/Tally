@@ -22,8 +22,8 @@ function relativeTime(iso: string | null): string {
  */
 export function SyncBanner() {
   const { configured, session, awaitingConnection } = useAuth();
-  const { syncing, pending, lastPulledAt, online, onWifi, wifiBlocked, lastError, syncNow } =
-    useSyncStatus();
+  const { settings } = useApp();
+  const { syncing, pending, lastPulledAt, online, onWifi, lastError, syncNow } = useSync();
   const styles = useThemedStyles(createStyles);
   const { colors } = useTheme();
 
@@ -50,6 +50,8 @@ export function SyncBanner() {
     );
   }
 
+  const wifiBlocked = settings.wifiOnlySync && online && !onWifi && pending > 0;
+
   const label = syncing
     ? 'Syncing'
     : lastError && pending > 0
@@ -64,20 +66,14 @@ export function SyncBanner() {
 
   const tint = syncing
     ? colors.accent
-    : lastError || !online || wifiBlocked || pending > 0
+    : lastError || !online || pending > 0
       ? colors.warning
       : colors.success;
 
-  const canForce =
-    !syncing && (pending > 0 || Boolean(lastError) || wifiBlocked || !online);
+  const canForce = !syncing && (pending > 0 || Boolean(lastError) || !online);
 
   return (
-    <Pressable
-      style={styles.banner}
-      disabled={!canForce}
-      onPress={() => {
-        if (canForce) syncNow('manual');
-      }}>
+    <Pressable style={styles.banner} disabled={!canForce} onPress={() => syncNow('manual')}>
       <View style={[styles.dot, { backgroundColor: tint }]} />
       <View style={{ flex: 1 }}>
         <Text style={styles.text}>{label}</Text>
@@ -88,19 +84,9 @@ export function SyncBanner() {
         ) : null}
       </View>
       {!onWifi && online ? <Text style={styles.meta}>cellular</Text> : null}
-      {canForce ? <Text style={styles.action}>{syncing ? '' : 'Sync'}</Text> : null}
+      {canForce ? <Text style={styles.action}>Sync</Text> : null}
     </Pressable>
   );
-}
-
-function useSyncStatus() {
-  const sync = useSync();
-  const { settings } = useApp();
-  return {
-    ...sync,
-    wifiBlocked:
-      settings.wifiOnlySync && sync.online && !sync.onWifi && sync.pending > 0,
-  };
 }
 
 const createStyles = (c: Colors) =>

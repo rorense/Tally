@@ -1,3 +1,5 @@
+import type { Category } from '../db/types';
+
 /**
  * Design tokens. Do not import a palette directly: `useTheme` and
  * `useThemedStyles` re-render on a scheme change. The loading screen is the
@@ -5,14 +7,6 @@
  */
 
 export type ColorScheme = 'light' | 'dark';
-
-export type CategoryName =
-  | 'Transport'
-  | 'Accommodation'
-  | 'Activity'
-  | 'Food'
-  | 'Souvenir'
-  | 'Material';
 
 export interface Colors {
   bg: string;
@@ -31,14 +25,14 @@ export interface Colors {
   warning: string;
   danger: string;
 
-  category: Record<CategoryName, string>;
+  category: Record<Category, string>;
 }
 
 /**
  * Identical in both schemes, because colour is how a category is tracked across
  * rows and charts. Fills only, never text.
  */
-const category: Record<CategoryName, string> = {
+const category: Record<Category, string> = {
   Transport: '#4F8DFF',
   Accommodation: '#A47CF3',
   Activity: '#3ECF8E',

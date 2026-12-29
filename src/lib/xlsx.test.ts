@@ -17,8 +17,8 @@ const sample: Sheet = {
   ],
 };
 
-function open(sheets: Sheet[]) {
-  const files = unzipSync(buildXlsx(sheets));
+function open(sheet: Sheet) {
+  const files = unzipSync(buildXlsx(sheet));
   return {
     names: Object.keys(files),
     text: (path: string) => strFromU8(files[path]),
@@ -35,7 +35,7 @@ test('columnName follows spreadsheet column lettering', () => {
 });
 
 test('the workbook contains every part an xlsx reader requires', () => {
-  const { names } = open([sample]);
+  const { names } = open(sample);
   for (const required of [
     '[Content_Types].xml',
     '_rels/.rels',
@@ -48,27 +48,23 @@ test('the workbook contains every part an xlsx reader requires', () => {
   }
 });
 
-test('every sheet is declared, related and typed consistently', () => {
-  const twoSheets = [sample, { ...sample, name: 'Summary' }];
-  const { text } = open(twoSheets);
+test('the sheet is declared, related and typed consistently', () => {
+  const { text } = open(sample);
 
   const workbook = text('xl/workbook.xml');
   assert.match(workbook, /name="Expenses" sheetId="1" r:id="rId1"/);
-  assert.match(workbook, /name="Summary" sheetId="2" r:id="rId2"/);
 
-  // Styles must take the id after the last sheet or Excel reports corruption.
+  // Two parts sharing an id would make Excel report corruption.
   const rels = text('xl/_rels/workbook.xml.rels');
   assert.match(rels, /Id="rId1"[^>]*worksheets\/sheet1\.xml/);
-  assert.match(rels, /Id="rId2"[^>]*worksheets\/sheet2\.xml/);
-  assert.match(rels, /Id="rId3"[^>]*styles\.xml/);
+  assert.match(rels, /Id="rId2"[^>]*styles\.xml/);
 
   const types = text('[Content_Types].xml');
   assert.match(types, /\/xl\/worksheets\/sheet1\.xml/);
-  assert.match(types, /\/xl\/worksheets\/sheet2\.xml/);
 });
 
 test('headers and values land in the right cells', () => {
-  const { text } = open([sample]);
+  const { text } = open(sample);
   const sheet = text('xl/worksheets/sheet1.xml');
 
   assert.match(sheet, /<c r="A1"[^>]*><is><t[^>]*>Date<\/t>/);
@@ -81,49 +77,31 @@ test('headers and values land in the right cells', () => {
 });
 
 test('numbers are written as numbers, not text', () => {
-  const { text } = open([sample]);
+  const { text } = open(sample);
   const sheet = text('xl/worksheets/sheet1.xml');
   // A numeric cell must use <v>, never an inline string, or Excel cannot sum it.
   assert.match(sheet, /<c r="C3" s="2"><v>34\.5<\/v><\/c>/);
 });
 
 test('XML-hostile characters in user text are escaped', () => {
-  const { text } = open([sample]);
+  const { text } = open(sample);
   const sheet = text('xl/worksheets/sheet1.xml');
   assert.match(sheet, /Museum &amp; &quot;tour&quot;/);
 });
 
-test('sheet names are sanitised so Excel does not report a corrupt file', () => {
-  const { text } = open([{ ...sample, name: 'Trip: France/Italy [2027]' }]);
-  const workbook = text('xl/workbook.xml');
-
-  // Scope the check to the name attribute: the document itself legitimately
-  // contains colons and slashes in its XML namespace URLs.
-  const name = workbook.match(/<sheet name="([^"]*)"/)?.[1];
-  assert.ok(name, 'no sheet name found');
-  assert.doesNotMatch(name, /[:\\/?*[\]]/, `illegal character survived in ${name}`);
-  assert.equal(name, 'Trip  France Italy  2027');
-});
-
-test('over-long sheet names are truncated to the 31 character limit', () => {
-  const { text } = open([{ ...sample, name: 'A'.repeat(60) }]);
-  const workbook = text('xl/workbook.xml');
-  const match = workbook.match(/name="(A+)"/);
-  assert.ok(match);
-  assert.equal(match[1].length, 31);
-});
-
 test('an empty sheet still produces a readable workbook', () => {
-  const { text } = open([{ name: 'Empty', columns: [{ header: 'Nothing' }], rows: [] }]);
+  const { text } = open({ name: 'Empty', columns: [{ header: 'Nothing' }], rows: [] });
   const sheet = text('xl/worksheets/sheet1.xml');
   assert.match(sheet, /dimension ref="A1:A1"/);
   assert.match(sheet, /<is><t[^>]*>Nothing<\/t>/);
 });
 
 test('exchange rates keep more than two decimals, even in a money column', () => {
-  const { text } = open([
-    { name: 'Rates', columns: [{ header: 'Rate', width: 12, format: 'money' }], rows: [[{ rate: 0.0047 }]] },
-  ]);
+  const { text } = open({
+    name: 'Rates',
+    columns: [{ header: 'Rate', width: 12, format: 'money' }],
+    rows: [[{ rate: 0.0047 }]],
+  });
   assert.match(text('xl/worksheets/sheet1.xml'), /<c r="A2" s="3"><v>0\.0047<\/v>/);
   assert.match(text('xl/styles.xml'), /numFmtId="165" formatCode="0\.0000##"/);
 });

@@ -1,8 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { COUNTRY_SEED } from './countries';
 
-const DATABASE_VERSION = 9;
-
 interface Migration {
   /** The `user_version` the database carries once this step has committed. */
   to: number;
@@ -239,7 +237,6 @@ export async function migrateDbIfNeeded(db: SQLiteDatabase) {
 
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const version = row?.user_version ?? 0;
-  if (version >= DATABASE_VERSION) return;
 
   for (const step of MIGRATIONS) {
     if (version >= step.to) continue;

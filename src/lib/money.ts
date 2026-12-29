@@ -1,3 +1,6 @@
+/** Cards charge 1-3%. Anything past this is a typo, not a bank. */
+export const MAX_FEE_PCT = 15;
+
 /** Currency symbols for the currencies this trip is likely to touch. */
 const SYMBOLS: Record<string, string> = {
   // NZ$ so home-currency totals are not mistaken for USD/AUD.
@@ -72,13 +75,13 @@ export function round2(n: number): number {
 }
 
 /**
- * True when the digits before `index` could be a leading thousands group. `1.234`
- * is 1234, but no notation writes that group as `0` or as nothing, so `0.005`
- * stays a decimal instead of becoming 5.
+ * True when the digits before a separator could be a leading thousands group.
+ * `1.234` is 1234, but no notation writes that group as `0` or as nothing, so
+ * `0.005` stays a decimal instead of becoming 5.
  */
-function looksLikeThousandsGroup(cleaned: string, index: number): boolean {
-  const head = cleaned.slice(0, index).replace('-', '');
-  return head.length > 0 && !head.startsWith('0');
+function looksLikeThousandsGroup(head: string): boolean {
+  const digits = head.replace('-', '');
+  return digits.length > 0 && !digits.startsWith('0');
 }
 
 /**
@@ -95,7 +98,7 @@ export function parsePercent(input: string): number | null {
 /** Tolerant of European number formats: `12,50`, `1.234,56`, and `1,234.56`. */
 export function parseAmount(input: string): number | null {
   let cleaned = input.replace(/[^0-9.,-]/g, '');
-  if (!cleaned || cleaned === '-' || cleaned === '.' || cleaned === ',') return null;
+  if (!/\d/.test(cleaned)) return null;
 
   const lastComma = cleaned.lastIndexOf(',');
   const lastDot = cleaned.lastIndexOf('.');
@@ -107,21 +110,13 @@ export function parseAmount(input: string): number | null {
     } else {
       cleaned = cleaned.replace(/,/g, '');
     }
-  } else if (lastComma >= 0) {
-    const commas = cleaned.split(',').length - 1;
-    const after = cleaned.length - lastComma - 1;
-    // Multiple commas, or a single comma with three trailing digits, are thousands.
+  } else if (lastComma >= 0 || lastDot >= 0) {
+    // Several separators, or one with exactly three digits after it, are thousands.
+    // `12.5` / `12,50` / `0.005` keep the decimal point.
+    const parts = cleaned.split(lastComma >= 0 ? ',' : '.');
     const thousands =
-      commas > 1 || (after === 3 && looksLikeThousandsGroup(cleaned, lastComma));
-    cleaned = thousands ? cleaned.replace(/,/g, '') : cleaned.replace(',', '.');
-  } else if (lastDot >= 0) {
-    const dots = cleaned.split('.').length - 1;
-    const after = cleaned.length - lastDot - 1;
-    // `1.234.567` or `1.234` (exactly three fraction digits) read as thousands.
-    // `12.5` / `12.50` / `0.005` keep the decimal point.
-    if (dots > 1 || (after === 3 && looksLikeThousandsGroup(cleaned, lastDot))) {
-      cleaned = cleaned.replace(/\./g, '');
-    }
+      parts.length > 2 || (parts[1].length === 3 && looksLikeThousandsGroup(parts[0]));
+    cleaned = parts.join(thousands ? '' : '.');
   }
 
   const n = Number(cleaned);

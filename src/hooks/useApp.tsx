@@ -21,7 +21,6 @@ interface AppContextValue {
   /** Bumped after any write so screens can re-query. */
   revision: number;
   refresh: () => void;
-  ready: boolean;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -32,7 +31,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [activeTrip, setActiveTripState] = useState<Trip | null>(null);
   const [revision, setRevision] = useState(0);
-  const [ready, setReady] = useState(false);
 
   const refresh = useCallback(() => setRevision((r) => r + 1), []);
 
@@ -45,15 +43,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       // Fall back to the most recent trip if the stored active id is gone,
       // so deleting a trip never leaves the app pointing at nothing.
-      let active: Trip | null = null;
-      if (loaded.activeTripId) active = await getTrip(db, loaded.activeTripId);
-      if (!active && allTrips.length > 0) active = allTrips[0];
+      const active = allTrips.find((t) => t.id === loaded.activeTripId) ?? allTrips[0] ?? null;
 
-      if (cancelled) return;
       setSettings(loaded);
       setTrips(allTrips);
       setActiveTripState(active);
-      setReady(true);
     })();
     return () => {
       cancelled = true;
@@ -87,9 +81,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setActiveTrip,
       revision,
       refresh,
-      ready,
     }),
-    [settings, updateSetting, trips, activeTrip, setActiveTrip, revision, refresh, ready]
+    [settings, updateSetting, trips, activeTrip, setActiveTrip, revision, refresh]
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

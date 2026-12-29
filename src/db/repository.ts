@@ -13,15 +13,14 @@ import { IS_PRETRIP_SQL } from '../lib/pretrip';
 import type {
   Category,
   CategoryBudget,
-  Country,
   Expense,
   FxRate,
   CashbackSource,
   CashbackStatus,
+  SyncColumns,
   Trip,
   TripLeg,
   TripMember,
-  TripType,
 } from './types';
 import { runWrite, writeTransaction } from './writeQueue';
 
@@ -44,7 +43,10 @@ function generateJoinCode(): string {
   return out;
 }
 
-/** Every local write goes through here so `updated_at` and `dirty` are never forgotten. */
+/**
+ * The timestamp for a local write. Each statement must also set `dirty = 1` itself,
+ * or sync never sends the row.
+ */
 function touch() {
   return { updated_at: nowIso(), dirty: 1 };
 }
@@ -61,13 +63,7 @@ export async function getTrip(db: SQLiteDatabase, id: string): Promise<Trip | nu
   return db.getFirstAsync<Trip>('SELECT * FROM trips WHERE id = ? AND deleted_at IS NULL', id);
 }
 
-export interface TripInput {
-  name: string;
-  start_date: string;
-  end_date: string;
-  total_budget_nzd: number;
-  trip_type: TripType;
-}
+export type TripInput = Omit<Trip, keyof SyncColumns | 'id' | 'join_code'>;
 
 export async function createTrip(db: SQLiteDatabase, input: TripInput): Promise<Trip> {
   const t = touch();
@@ -190,14 +186,7 @@ export async function findLegForDate(
 
 export async function upsertLeg(
   db: SQLiteDatabase,
-  leg: {
-    id?: string;
-    trip_id: string;
-    country_code: string;
-    currency_code: string;
-    start_date: string;
-    end_date: string;
-  }
+  leg: Omit<TripLeg, keyof SyncColumns | 'id'> & { id?: string }
 ) {
   const t = touch();
   const id = leg.id ?? newId();
@@ -248,35 +237,18 @@ export async function setCategoryBudget(
   category: Category,
   amount: number
 ) {
-  const t = touch();
-  const existing = await db.getFirstAsync<CategoryBudget>(
-    'SELECT * FROM category_budgets WHERE trip_id = ? AND category = ?',
-    tripId,
-    category
-  );
-  if (existing) {
-    await runWrite(
-      db,
-      `UPDATE category_budgets SET budget_nzd = ?, deleted_at = NULL, updated_at = ?, dirty = 1
-       WHERE id = ?`,
-      amount,
-      t.updated_at,
-      existing.id
-    );
-    return existing.id;
-  }
-  const id = newId();
   await runWrite(
     db,
     `INSERT INTO category_budgets (id, trip_id, category, budget_nzd, updated_at, deleted_at, dirty)
-     VALUES (?, ?, ?, ?, ?, NULL, 1)`,
-    id,
+     VALUES (?, ?, ?, ?, ?, NULL, 1)
+     ON CONFLICT(trip_id, category) DO UPDATE SET budget_nzd = excluded.budget_nzd,
+       deleted_at = NULL, updated_at = excluded.updated_at, dirty = 1`,
+    newId(),
     tripId,
     category,
     amount,
-    t.updated_at
+    touch().updated_at
   );
-  return id;
 }
 
 // ---------------------------------------------------------------- members
@@ -290,37 +262,20 @@ export async function listMembers(db: SQLiteDatabase, tripId: string): Promise<T
 
 export async function upsertMember(
   db: SQLiteDatabase,
-  member: { id?: string; trip_id: string; user_id: string; display_name: string }
+  member: { trip_id: string; user_id: string; display_name: string }
 ) {
-  const t = touch();
-  const existing = await db.getFirstAsync<TripMember>(
-    'SELECT * FROM trip_members WHERE trip_id = ? AND user_id = ?',
-    member.trip_id,
-    member.user_id
-  );
-  if (existing) {
-    await runWrite(
-      db,
-      `UPDATE trip_members SET display_name = ?, deleted_at = NULL, updated_at = ?, dirty = 1
-       WHERE id = ?`,
-      member.display_name,
-      t.updated_at,
-      existing.id
-    );
-    return existing.id;
-  }
-  const id = member.id ?? newId();
   await runWrite(
     db,
     `INSERT INTO trip_members (id, trip_id, user_id, display_name, updated_at, deleted_at, dirty)
-     VALUES (?, ?, ?, ?, ?, NULL, 1)`,
-    id,
+     VALUES (?, ?, ?, ?, ?, NULL, 1)
+     ON CONFLICT(trip_id, user_id) DO UPDATE SET display_name = excluded.display_name,
+       deleted_at = NULL, updated_at = excluded.updated_at, dirty = 1`,
+    newId(),
     member.trip_id,
     member.user_id,
     member.display_name,
-    t.updated_at
+    touch().updated_at
   );
-  return id;
 }
 
 // ---------------------------------------------------------------- expenses
@@ -328,8 +283,6 @@ export async function upsertMember(
 export interface ExpenseFilter {
   category?: Category | null;
   countryCode?: string | null;
-  from?: string | null;
-  to?: string | null;
   search?: string | null;
 }
 
@@ -348,14 +301,6 @@ export async function listExpenses(
   if (filter.countryCode) {
     where.push('country_code = ?');
     params.push(filter.countryCode);
-  }
-  if (filter.from) {
-    where.push('local_date >= ?');
-    params.push(filter.from);
-  }
-  if (filter.to) {
-    where.push('local_date <= ?');
-    params.push(filter.to);
   }
   const rows = await db.getAllAsync<Expense>(
     `SELECT * FROM expenses WHERE ${where.join(' AND ')} ORDER BY local_date DESC, spent_at DESC`,
@@ -421,86 +366,57 @@ export async function getLatestExpense(
   );
 }
 
-export type ExpenseInput = Omit<Expense, keyof import('./types').SyncColumns | 'id'>;
+export type ExpenseInput = Omit<Expense, keyof SyncColumns | 'id'>;
+
+/** Every column an expense save writes. The round-trip test fails if one is missing. */
+const EXPENSE_COLUMNS = [
+  'trip_id',
+  'leg_id',
+  'country_code',
+  'category',
+  'description',
+  'amount',
+  'currency',
+  'rate_to_nzd',
+  'amount_nzd',
+  'spent_at',
+  'local_date',
+  'is_pretrip',
+  'paid_by',
+  'shopback_type',
+  'shopback_value',
+  'shopback_amount',
+  'shopback_amount_nzd',
+  'shopback_status',
+  'shopback_confirmed_at',
+  'card_value',
+  'card_amount',
+  'card_amount_nzd',
+  'card_status',
+  'card_confirmed_at',
+  'fx_fee_pct',
+] as const satisfies readonly (keyof ExpenseInput)[];
 
 export async function createExpense(db: SQLiteDatabase, input: ExpenseInput): Promise<string> {
-  const t = touch();
   const id = newId();
   await runWrite(
     db,
-    `INSERT INTO expenses (id, trip_id, leg_id, country_code, category, description, amount,
-      currency, rate_to_nzd, amount_nzd, spent_at, local_date, is_pretrip, paid_by,
-      shopback_type, shopback_value, shopback_amount, shopback_amount_nzd, shopback_status,
-      shopback_confirmed_at, card_value, card_amount, card_amount_nzd, card_status,
-      card_confirmed_at, fx_fee_pct, updated_at, deleted_at, dirty)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1)`,
+    `INSERT INTO expenses (id, ${EXPENSE_COLUMNS.join(', ')}, updated_at, deleted_at, dirty)
+     VALUES (?, ${EXPENSE_COLUMNS.map(() => '?').join(', ')}, ?, NULL, 1)`,
     id,
-    input.trip_id,
-    input.leg_id,
-    input.country_code,
-    input.category,
-    input.description,
-    input.amount,
-    input.currency,
-    input.rate_to_nzd,
-    input.amount_nzd,
-    input.spent_at,
-    input.local_date,
-    input.is_pretrip,
-    input.paid_by,
-    input.shopback_type,
-    input.shopback_value,
-    input.shopback_amount,
-    input.shopback_amount_nzd,
-    input.shopback_status,
-    input.shopback_confirmed_at,
-    input.card_value,
-    input.card_amount,
-    input.card_amount_nzd,
-    input.card_status,
-    input.card_confirmed_at,
-    input.fx_fee_pct,
-    t.updated_at
+    ...EXPENSE_COLUMNS.map((column) => input[column]),
+    touch().updated_at
   );
   return id;
 }
 
 export async function updateExpense(db: SQLiteDatabase, id: string, input: ExpenseInput) {
-  const t = touch();
   await runWrite(
     db,
-    `UPDATE expenses SET trip_id = ?, leg_id = ?, country_code = ?, category = ?, description = ?,
-      amount = ?, currency = ?, rate_to_nzd = ?, amount_nzd = ?, spent_at = ?, local_date = ?,
-      is_pretrip = ?, paid_by = ?, shopback_type = ?, shopback_value = ?, shopback_amount = ?,
-      shopback_amount_nzd = ?, shopback_status = ?, shopback_confirmed_at = ?,
-      card_value = ?, card_amount = ?, card_amount_nzd = ?, card_status = ?,
-      card_confirmed_at = ?, fx_fee_pct = ?, updated_at = ?, dirty = 1 WHERE id = ?`,
-    input.trip_id,
-    input.leg_id,
-    input.country_code,
-    input.category,
-    input.description,
-    input.amount,
-    input.currency,
-    input.rate_to_nzd,
-    input.amount_nzd,
-    input.spent_at,
-    input.local_date,
-    input.is_pretrip,
-    input.paid_by,
-    input.shopback_type,
-    input.shopback_value,
-    input.shopback_amount,
-    input.shopback_amount_nzd,
-    input.shopback_status,
-    input.shopback_confirmed_at,
-    input.card_value,
-    input.card_amount,
-    input.card_amount_nzd,
-    input.card_status,
-    input.card_confirmed_at,
-    input.fx_fee_pct,
-    t.updated_at,
+    `UPDATE expenses SET ${EXPENSE_COLUMNS.map((column) => `${column} = ?`).join(', ')},
+      updated_at = ?, dirty = 1 WHERE id = ?`,
+    ...EXPENSE_COLUMNS.map((column) => input[column]),
+    touch().updated_at,
     id
   );
 }
@@ -522,29 +438,17 @@ export async function updateCashbackStatus(
   // shopback_* columns, so which pair to write is a property of the row rather
   // than of the source alone.
   const row = await db.getFirstAsync<{
-    shopback_type: string | null;
     card_value: number | null;
     card_amount_nzd: number | null;
-  }>('SELECT shopback_type, card_value, card_amount_nzd FROM expenses WHERE id = ?', id);
+  }>('SELECT card_value, card_amount_nzd FROM expenses WHERE id = ?', id);
   const inCardColumns =
     source === 'card' && (row?.card_value != null || row?.card_amount_nzd != null);
 
-  if (inCardColumns) {
-    await runWrite(
-      db,
-      `UPDATE expenses SET card_status = ?, card_confirmed_at = ?,
-        updated_at = ?, dirty = 1 WHERE id = ?`,
-      status,
-      confirmedAt,
-      t.updated_at,
-      id
-    );
-    return;
-  }
+  const prefix = inCardColumns ? 'card' : 'shopback';
 
   await runWrite(
     db,
-    `UPDATE expenses SET shopback_status = ?, shopback_confirmed_at = ?,
+    `UPDATE expenses SET ${prefix}_status = ?, ${prefix}_confirmed_at = ?,
       updated_at = ?, dirty = 1 WHERE id = ?`,
     status,
     confirmedAt,
@@ -584,69 +488,19 @@ export async function listCashbackClaims(
   return claims.sort((a, b) => rank[a.status] - rank[b.status]);
 }
 
-export interface CashbackSummary {
-  pending_nzd: number;
-  confirmed_nzd: number;
-  cancelled_nzd: number;
-  pending_count: number;
-  confirmed_count: number;
-  cancelled_count: number;
-}
-
+/** Pending and confirmed cashback across the trip, for the Home card. */
 export async function cashbackSummary(
   db: SQLiteDatabase,
   tripId: string
-): Promise<CashbackSummary> {
-  // One row per claim: a purchase claiming both schemes counts twice on purpose.
-  const rows = await db.getAllAsync<{
-    status: string;
-    total: number;
-    count: number;
-  }>(
-    `SELECT status, SUM(nzd) AS total, COUNT(*) AS count
-     FROM (${CASHBACK_CLAIMS_SQL}) AS claims
-     GROUP BY status`,
+): Promise<{ pending_nzd: number; confirmed_nzd: number }> {
+  const row = await db.getFirstAsync<{ pending_nzd: number; confirmed_nzd: number }>(
+    `SELECT TOTAL(CASE WHEN status = 'pending' THEN nzd END) AS pending_nzd,
+            TOTAL(CASE WHEN status = 'confirmed' THEN nzd END) AS confirmed_nzd
+     FROM (${CASHBACK_CLAIMS_SQL}) AS claims`,
     tripId,
     tripId
   );
-
-  const summary: CashbackSummary = {
-    pending_nzd: 0,
-    confirmed_nzd: 0,
-    cancelled_nzd: 0,
-    pending_count: 0,
-    confirmed_count: 0,
-    cancelled_count: 0,
-  };
-
-  for (const row of rows) {
-    if (row.status === 'pending') {
-      summary.pending_nzd = row.total ?? 0;
-      summary.pending_count = row.count;
-    } else if (row.status === 'confirmed') {
-      summary.confirmed_nzd = row.total ?? 0;
-      summary.confirmed_count = row.count;
-    } else if (row.status === 'cancelled') {
-      summary.cancelled_nzd = row.total ?? 0;
-      summary.cancelled_count = row.count;
-    }
-  }
-  return summary;
-}
-
-/** Confirmed cashback per category, from the same claims as the summary tiles. */
-export async function cashbackByCategory(
-  db: SQLiteDatabase,
-  tripId: string
-): Promise<{ category: Category; total: number }[]> {
-  return db.getAllAsync(
-    `SELECT category, SUM(nzd) AS total
-     FROM (${CASHBACK_CLAIMS_SQL}) AS claims
-     WHERE status = 'confirmed'
-     GROUP BY category ORDER BY total DESC`,
-    tripId,
-    tripId
-  );
+  return row ?? { pending_nzd: 0, confirmed_nzd: 0 };
 }
 
 export async function deleteExpense(db: SQLiteDatabase, id: string) {
@@ -667,7 +521,8 @@ export async function totalSpentNzd(db: SQLiteDatabase, tripId: string): Promise
     `SELECT SUM(${NET_NZD_SQL}) AS total FROM expenses WHERE trip_id = ? AND deleted_at IS NULL`,
     tripId
   );
-  return row?.total ?? 0;
+  // Float residue would make a trip spent exactly to budget read as over it.
+  return round2(row?.total ?? 0);
 }
 
 export interface ConversionFeeSummary {
@@ -786,11 +641,7 @@ export async function spentOnDay(
   return row?.total ?? 0;
 }
 
-// ---------------------------------------------------------------- reference data
-
-export async function listCountries(db: SQLiteDatabase): Promise<Country[]> {
-  return db.getAllAsync<Country>('SELECT * FROM countries ORDER BY name');
-}
+// ---------------------------------------------------------------- exchange rates
 
 export async function listFxRates(db: SQLiteDatabase): Promise<FxRate[]> {
   return db.getAllAsync<FxRate>('SELECT * FROM fx_rates ORDER BY currency');

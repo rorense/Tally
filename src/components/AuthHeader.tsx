@@ -2,40 +2,23 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../hooks/useAuth';
 import { Colors, onFill, radius, spacing, type } from '../theme/theme';
-import { useTheme, useThemedStyles } from '../theme/useTheme';
+import { useThemedStyles } from '../theme/useTheme';
 import { TripSwitcherHeader } from './TripSwitcherHeader';
 
 function AuthHeaderButton() {
-  const { configured, session, awaitingConnection, email } = useAuth();
+  const { configured, session, awaitingConnection } = useAuth();
   const styles = useThemedStyles(createStyles);
-  const { colors } = useTheme();
 
-  if (!configured || awaitingConnection) return null;
+  if (!configured || awaitingConnection || session) return null;
 
-  if (!session) {
-    return (
-      <Pressable
-        onPress={() => router.push('/sign-in')}
-        hitSlop={8}
-        accessibilityRole="button"
-        accessibilityLabel="Sign in or create an account"
-        style={styles.signInHit}>
-        <Text style={[styles.signInLabel, { color: onFill(colors.accent) }]}>Sign in</Text>
-      </Pressable>
-    );
-  }
-
-  const short = email?.split('@')[0] ?? 'Account';
   return (
     <Pressable
-      onPress={() => router.push('/(tabs)/settings')}
+      onPress={() => router.push('/sign-in')}
       hitSlop={8}
       accessibilityRole="button"
-      accessibilityLabel={`Signed in as ${email}. Open settings.`}
-      style={styles.accountHit}>
-      <Text style={styles.accountLabel} numberOfLines={1}>
-        {short}
-      </Text>
+      accessibilityLabel="Sign in or create an account"
+      style={styles.signInHit}>
+      <Text style={styles.signInLabel}>Sign in</Text>
     </Pressable>
   );
 }
@@ -64,22 +47,5 @@ const createStyles = (c: Colors) =>
       borderRadius: radius.pill,
       backgroundColor: c.accent,
     },
-    signInLabel: {
-      ...type.caption,
-      fontWeight: '700',
-    },
-    accountHit: {
-      paddingVertical: spacing.xs,
-      paddingHorizontal: spacing.sm,
-      borderRadius: radius.pill,
-      backgroundColor: c.surfaceRaised,
-      borderWidth: 1,
-      borderColor: c.border,
-      maxWidth: 100,
-    },
-    accountLabel: {
-      ...type.caption,
-      color: c.textMuted,
-      fontWeight: '600',
-    },
+    signInLabel: { ...type.caption, color: onFill(c.accent), fontWeight: '700' },
   });

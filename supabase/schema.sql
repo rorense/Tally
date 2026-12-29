@@ -24,7 +24,6 @@ create table if not exists public.trips (
   deleted_at timestamptz
 );
 
--- Safe to re-run against a project created before trip types existed.
 alter table public.trips
   add column if not exists trip_type text not null default 'multi';
 
@@ -95,9 +94,8 @@ create table if not exists public.expenses (
   deleted_at timestamptz
 );
 
--- `create table if not exists` does nothing to a table that already exists, so
--- every column added after the first release needs its own statement here for
--- this file to be a complete migration as well as a complete schema.
+-- `create table if not exists` skips a table that already exists, so every column
+-- added after the first release also needs its own statement here.
 alter table public.expenses add column if not exists shopback_type text;
 alter table public.expenses add column if not exists shopback_value numeric;
 alter table public.expenses add column if not exists shopback_amount numeric;
@@ -120,22 +118,7 @@ alter table public.expenses add column if not exists card_confirmed_at timestamp
 -- amount_nzd; kept so the fee can be shown and the tick restored on edit.
 alter table public.expenses add column if not exists fx_fee_pct numeric;
 
--- Pre-trip bookings were called "preflight" for one release. Rename rather than
--- add, so a project from that window keeps the rows it already has.
-do $$
-begin
-  if exists (
-    select 1 from information_schema.columns
-    where table_schema = 'public' and table_name = 'expenses' and column_name = 'is_preflight'
-  ) then
-    alter table public.expenses rename column is_preflight to is_pretrip;
-  elsif not exists (
-    select 1 from information_schema.columns
-    where table_schema = 'public' and table_name = 'expenses' and column_name = 'is_pretrip'
-  ) then
-    alter table public.expenses add column is_pretrip integer not null default 0;
-  end if;
-end $$;
+alter table public.expenses add column if not exists is_pretrip integer not null default 0;
 
 create index if not exists idx_expenses_trip_updated on public.expenses (trip_id, updated_at);
 -- Pulls filter on `updated_at` and page by `id`, so each idx_*_updated_id carries both.
@@ -150,11 +133,9 @@ create index if not exists idx_trips_updated_id on public.trips (updated_at, id)
 -- ---------------------------------------------------------------- timestamps
 
 -- `updated_at` decides every conflict and drives the pull watermark, so it must
--- come from one clock. Taking the phone's value meant a device running fast won
--- every conflict for as long as its clock stayed ahead, and a device running
--- slow wrote rows stamped in the past that the partner's watermark had already
--- moved beyond — those expenses were never pulled and simply went missing.
--- The client reads the stamped value back out of the response and stores it.
+-- come from one clock. A fast phone clock would win every conflict; a slow one
+-- would stamp rows behind the partner's watermark, where they are never pulled.
+-- The client stores the stamped value from the response.
 create or replace function private.stamp_updated_at()
 returns trigger
 language plpgsql
@@ -202,13 +183,11 @@ as $$
   );
 $$ language sql security definer stable;
 
--- A join code the traveller has to read aloud or type from a phone screen, so
--- the alphabet omits the characters that are easy to confuse (0/O, 1/I).
+-- Typed by hand, so the alphabet omits easily confused characters (0/O, 1/I).
 --
--- Randomness comes from gen_random_uuid(), which is cryptographically strong on
--- PG13+. That matters: the code is a capability, and anyone holding it can join
--- the trip. 256 is a whole multiple of the 32-character alphabet, so the
--- modulo introduces no bias.
+-- Anyone holding the code can join, so it needs strong randomness:
+-- gen_random_uuid() (PG13+). Bytes 8-15 avoid the fixed version bits in byte 6,
+-- and 256 is a multiple of 32, so the modulo adds no bias.
 create or replace function private.unique_join_code()
 returns text
 language plpgsql
@@ -224,7 +203,7 @@ begin
     v_bytes := decode(replace(gen_random_uuid()::text, '-', ''), 'hex');
     v_code := '';
     for i in 0..7 loop
-      v_code := v_code || substr(v_alphabet, 1 + (get_byte(v_bytes, i) % 32), 1);
+      v_code := v_code || substr(v_alphabet, 1 + (get_byte(v_bytes, i + 8) % 32), 1);
       if i = 3 then v_code := v_code || '-'; end if;
     end loop;
     if not exists (select 1 from public.trips where join_code = v_code) then
@@ -235,9 +214,8 @@ begin
 end;
 $$;
 
--- Joining is a chicken-and-egg problem: a non-member cannot select the trip by
--- code, because the policy only shows trips you already belong to. This does
--- that single lookup with elevated rights and inserts the membership row.
+-- Security definer because a non-member cannot select the trip by its code: the
+-- policy only shows trips you already belong to.
 create or replace function public.join_trip_with_code(p_code text, p_display_name text default '')
 returns uuid
 set search_path = ''
@@ -292,10 +270,8 @@ $$;
 
 grant execute on function public.server_now() to authenticated;
 
--- Also granted to anon so the keep-alive cron can call it without an account.
--- Free-tier projects pause after ~7 days idle, and Tally is used in bursts, so
--- something has to touch Postgres between trips. This leaks nothing: the server
--- clock is already in the Date header of every response.
+-- Also granted to anon so the keep-alive workflow can call it without an account.
+-- Nothing leaks: the server clock is already in every response's Date header.
 grant execute on function public.server_now() to anon;
 
 -- Creates or updates a trip as the signed-in user. Used by sync instead of a
@@ -406,20 +382,13 @@ drop policy if exists trips_member_access on public.trips;
 drop policy if exists trips_select on public.trips;
 drop policy if exists trips_update on public.trips;
 drop policy if exists trips_delete on public.trips;
--- Trips are only ever created through the security-definer RPC, which writes
--- the membership alongside. A direct INSERT policy would let any account create
--- rows outside that guarantee, so there is none.
+-- Trips are only ever written through upsert_own_trip, which is security definer
+-- and writes the membership alongside, so there is no INSERT, UPDATE or DELETE
+-- policy.
 drop policy if exists trips_insert_own on public.trips;
 
 create policy trips_select on public.trips
   for select using (private.is_trip_member(id));
-
-create policy trips_update on public.trips
-  for update using (private.is_trip_member(id))
-  with check (private.is_trip_member(id));
-
-create policy trips_delete on public.trips
-  for delete using (private.is_trip_member(id));
 
 drop policy if exists members_read on public.trip_members;
 create policy members_read on public.trip_members
@@ -446,10 +415,6 @@ create policy members_update_self on public.trip_members
   -- Without the trip check, a member could point their own row at another trip.
   with check (user_id = (select auth.uid()) and private.is_trip_member(trip_id));
 
-create policy members_delete_self on public.trip_members
-  for delete to authenticated
-  using (user_id = (select auth.uid()));
-
 drop policy if exists legs_member_access on public.trip_legs;
 create policy legs_member_access on public.trip_legs
   for all using (private.is_trip_member(trip_id))
@@ -468,6 +433,3 @@ create policy expenses_member_access on public.expenses
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant execute on function public.join_trip_with_code(text, text) to authenticated;
-grant execute on function public.server_now() to authenticated;
-grant execute on function public.server_now() to anon;
-grant execute on function public.upsert_own_trip(jsonb, text) to authenticated;

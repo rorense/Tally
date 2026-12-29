@@ -52,13 +52,11 @@ const sheets = new WeakMap<object, Partial<Record<ColorScheme, unknown>>>();
  */
 export function useThemedStyles<T>(factory: (colors: Colors) => T): T {
   const { scheme, colors } = useTheme();
-  return useMemo(() => {
-    let perScheme = sheets.get(factory);
-    if (!perScheme) {
-      perScheme = {};
-      sheets.set(factory, perScheme);
-    }
-    if (!perScheme[scheme]) perScheme[scheme] = factory(colors);
-    return perScheme[scheme] as T;
-  }, [factory, scheme, colors]);
+  let perScheme = sheets.get(factory);
+  if (!perScheme) {
+    perScheme = {};
+    sheets.set(factory, perScheme);
+  }
+  if (!perScheme[scheme]) perScheme[scheme] = factory(colors);
+  return perScheme[scheme] as T;
 }

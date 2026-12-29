@@ -33,5 +33,5 @@ const finances: Sheet = {
 };
 
 const out = process.argv[2] ?? 'sample-export.xlsx';
-writeFileSync(out, buildXlsx([finances]));
+writeFileSync(out, buildXlsx(finances));
 console.log(`wrote ${out}`);

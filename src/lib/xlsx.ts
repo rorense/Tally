@@ -3,13 +3,11 @@ import { zipSync, strToU8 } from 'fflate';
 /**
  * A minimal writer for the Office Open XML spreadsheet format.
  *
- * SheetJS is the usual answer here, but the version on npm is stuck at 0.18.5
- * with unpatched advisories, and the maintained builds are only distributed
- * from the vendor's own CDN. Depending on that CDN at install time is a poor
- * trade for an app that has to build reliably in the week before a flight, so
- * this writes the handful of XML parts an .xlsx actually needs.
+ * Used instead of SheetJS, whose npm version is stuck at 0.18.5 with unpatched
+ * advisories. Its maintained builds come only from the vendor's CDN, which would
+ * leave every install depending on that host.
  *
- * Strings are written inline, which avoids a shared string table entirely.
+ * Strings are written inline, so there is no shared string table.
  */
 
 /** An exchange rate in a column of money, where two decimals show a forint as 0.00. */
@@ -27,6 +25,7 @@ export interface SheetColumn {
 }
 
 export interface Sheet {
+  /** At most 31 characters, none of `: \ / ? * [ ]`, or Excel reports a corrupt file. */
   name: string;
   columns: SheetColumn[];
   rows: CellValue[][];
@@ -50,15 +49,6 @@ export function columnName(index: number): string {
     n = Math.floor(n / 26) - 1;
   }
   return name;
-}
-
-/**
- * Excel rejects sheet names containing : \ / ? * [ ] or longer than 31 chars,
- * and the file opens as corrupt rather than warning.
- */
-function safeSheetName(name: string, fallback: string): string {
-  const cleaned = name.replace(/[:\\/?*[\]]/g, ' ').trim();
-  return (cleaned || fallback).slice(0, 31);
 }
 
 const STYLE_DEFAULT = 0;
@@ -147,22 +137,13 @@ const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
 
-export function buildXlsx(sheets: Sheet[]): Uint8Array {
-  if (sheets.length === 0) throw new Error('A workbook needs at least one sheet');
-
-  const named = sheets.map((s, i) => ({ ...s, name: safeSheetName(s.name, `Sheet${i + 1}`) }));
-
+export function buildXlsx(sheet: Sheet): Uint8Array {
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Default Extension="xml" ContentType="application/xml"/>
 <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-${named
-  .map(
-    (_, i) =>
-      `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
-  )
-  .join('\n')}
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
 <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 </Types>`;
 
@@ -174,35 +155,24 @@ ${named
   const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <sheets>
-${named
-  .map((s, i) => `<sheet name="${escapeXml(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
-  .join('\n')}
+<sheet name="${escapeXml(sheet.name)}" sheetId="1" r:id="rId1"/>
 </sheets>
 </workbook>`;
 
-  // The styles part takes the relationship id after the last sheet.
   const workbookRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-${named
-  .map(
-    (_, i) =>
-      `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
-  )
-  .join('\n')}
-<Relationship Id="rId${named.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
 
-  const files: Record<string, Uint8Array> = {
+  const files = {
     '[Content_Types].xml': strToU8(contentTypes),
     '_rels/.rels': strToU8(rootRels),
     'xl/workbook.xml': strToU8(workbook),
     'xl/_rels/workbook.xml.rels': strToU8(workbookRels),
     'xl/styles.xml': strToU8(STYLES_XML),
+    'xl/worksheets/sheet1.xml': strToU8(sheetXml(sheet)),
   };
-
-  named.forEach((sheet, i) => {
-    files[`xl/worksheets/sheet${i + 1}.xml`] = strToU8(sheetXml(sheet));
-  });
 
   return zipSync(files, { level: 6 });
 }

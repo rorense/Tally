@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Body, Button, Card, Caption, ChipRow, Field, H1, Screen } from '../src/components/ui';
+import { Body, Button, Card, ChipRow, Field, H1, Screen } from '../src/components/ui';
 import { useAuth } from '../src/hooks/useAuth';
 import { Colors, spacing, type } from '../src/theme/theme';
 import { useThemedStyles } from '../src/theme/useTheme';
@@ -18,10 +18,6 @@ export default function SignInScreen() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (params.mode === 'up' || params.mode === 'in') setMode(params.mode);
-  }, [params.mode]);
 
   async function submit() {
     setError(null);
@@ -46,7 +42,7 @@ export default function SignInScreen() {
         // Do not navigate away: there is no session yet, and leaving silently
         // would look like the account was created and then forgotten.
         setNotice(
-          'Account created. Check your email for a confirmation link, then come back and sign in. To skip this step, turn off "Confirm email" in Supabase under Authentication > Sign In / Providers.'
+          'Account created. Open the confirmation link in your email, then sign in here.'
         );
         setMode('in');
       } else {
@@ -75,11 +71,6 @@ export default function SignInScreen() {
     <Screen>
       <View style={{ height: spacing.xl }} />
       <H1>{mode === 'in' ? 'Sign in' : 'Create account'}</H1>
-      <Caption>
-        Email and password rather than a magic link, so you can always get back in without needing
-        working email access while travelling.
-      </Caption>
-
       <View style={{ height: spacing.lg }} />
 
       <ChipRow
@@ -111,7 +102,6 @@ export default function SignInScreen() {
           value={password}
           onChangeText={setPassword}
           secureTextEntry
-          revealable
           autoCapitalize="none"
           textContentType={mode === 'up' ? 'newPassword' : 'password'}
           autoComplete={mode === 'up' ? 'new-password' : 'password'}

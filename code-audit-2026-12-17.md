@@ -57,7 +57,7 @@ Sorted by the requested priority order: safe dead code, duplicates, redundant qu
 - **Batch B: `SectionLabel` (#6), optionally #7.** Test: `npm run typecheck`; open Cashback, Expense, Trip edit and Settings in light and dark and check the labels look unchanged.
 - **Batch C: push stamping transaction (#8).** Test: `npm test`; on a dev build, log 5+ expenses offline, reconnect, confirm the pending count goes to 0 and the partner phone receives them.
 - **Batch D: cashback rules (#1, then #9).** First the Supabase count query. Then one commit for the SQL/JS change plus parity test; a second for moving the field mapping. Test: `npm test`; compare Home total, Expenses tab total and exported workbook total on the live trip data (export on both phones). Ship via EAS update on branch `trip` with `--environment production` (see RELEASING.md), never the `production` channel.
-- **Settings share card (#7).** Test: in Settings, the "Share this trip" card shows the caption, no code box, and a gap above the Share code button. The button opens the Share screen, which shows the code; Copy code and Share code both work.
+- **Settings share card (#7).** Test: in Settings, the "Share this trip" card shows no caption, no code box, and a gap above the Share code button. The button opens the Share screen, which shows the code; Copy code and Share code both work.
 
 ## 5. Not flagged (looks dead, is live)
 

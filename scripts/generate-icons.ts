@@ -1,13 +1,10 @@
 /**
- * Draws the Tally mark and writes every icon slot app.json points at.
- * Run: npm run icons
+ * Draws the Tally mark, four uprights crossed by a rising diagonal, and writes
+ * every icon slot app.json points at. Run: npm run icons
  *
- * The mark is a five-count tally: four uprights crossed by a diagonal that
- * also reads as a rising trend line. Drawing it here rather than shipping
- * hand-exported art keeps the six variants in exact agreement, and lets the
- * Android foreground and monochrome slots be generated with real transparency.
+ * Drawn rather than exported by hand so the six variants stay in agreement.
  */
-import { deflateSync } from 'node:zlib';
+import { crc32, deflateSync } from 'node:zlib';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -26,22 +23,6 @@ const SLASH = 0xf2f5fa;
 const SLASH_ON_LIGHT = 0x121826;
 
 // --- PNG encoding ------------------------------------------------------
-
-const CRC_TABLE = (() => {
-  const table = new Int32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c;
-  }
-  return table;
-})();
-
-function crc32(buf: Buffer): number {
-  let c = -1;
-  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ -1) >>> 0;
-}
 
 function chunk(type: string, data: Buffer): Buffer {
   const head = Buffer.alloc(8);
@@ -159,7 +140,6 @@ function mixRgb(a: number, b: number, t: number): [number, number, number] {
 }
 
 interface Options {
-  size: number;
   /** Opaque dark plate with a centre glow, versus transparent. */
   background: boolean;
   /** Flat white mark for Android's themed-icon slot. */
@@ -169,22 +149,21 @@ interface Options {
 }
 
 function render({
-  size,
   background,
   monochrome = false,
   scale = 1,
   slash: slashColour = SLASH,
 }: Options): Uint8Array {
-  const out = new Uint8Array(size * size * 4);
-  // Grid units per pixel, so anti-aliasing stays a pixel wide at any size.
-  const unitsPerPixel = GRID / size / scale;
+  const out = new Uint8Array(GRID * GRID * 4);
+  // Grid units per pixel, so anti-aliasing stays a pixel wide at any scale.
+  const unitsPerPixel = 1 / scale;
   const glowRadius = 0.62 * GRID;
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      // Pixel centre, mapped into the 1024 grid about its midpoint.
-      const gx = 512 + (x + 0.5 - size / 2) * unitsPerPixel;
-      const gy = 512 + (y + 0.5 - size / 2) * unitsPerPixel;
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      // Pixel centre, mapped into the grid about its midpoint.
+      const gx = 512 + (x + 0.5 - 512) * unitsPerPixel;
+      const gy = 512 + (y + 0.5 - 512) * unitsPerPixel;
 
       let r = 0;
       let g = 0;
@@ -215,7 +194,7 @@ function render({
       paint(distance(gx, gy, slash), monochrome ? white : mixRgb(slashColour, slashColour, 0));
 
       const d = (BAYER[y & 7][x & 7] + 0.5) / 64 - 0.5;
-      const i = (y * size + x) * 4;
+      const i = (y * GRID + x) * 4;
       out[i] = Math.round(r + d);
       out[i + 1] = Math.round(g + d);
       out[i + 2] = Math.round(b + d);
@@ -225,9 +204,9 @@ function render({
   return out;
 }
 
-function plate(size: number, colour: number): Uint8Array {
-  const out = new Uint8Array(size * size * 4);
-  for (let i = 0; i < size * size; i++) {
+function plate(colour: number): Uint8Array {
+  const out = new Uint8Array(GRID * GRID * 4);
+  for (let i = 0; i < GRID * GRID; i++) {
     out[i * 4] = (colour >> 16) & 0xff;
     out[i * 4 + 1] = (colour >> 8) & 0xff;
     out[i * 4 + 2] = colour & 0xff;
@@ -236,26 +215,17 @@ function plate(size: number, colour: number): Uint8Array {
   return out;
 }
 
-function write(name: string, size: number, pixels: Uint8Array): void {
-  writeFileSync(join(OUT_DIR, name), encodePng(size, pixels));
-  console.log(`wrote assets/${name} (${size}x${size})`);
+function write(name: string, pixels: Uint8Array): void {
+  writeFileSync(join(OUT_DIR, name), encodePng(GRID, pixels));
+  console.log(`wrote assets/${name} (${GRID}x${GRID})`);
 }
 
-write('icon.png', 1024, render({ size: 1024, background: true }));
-write('splash-icon.png', 1024, render({ size: 1024, background: false }));
-write(
-  'splash-icon-light.png',
-  1024,
-  render({ size: 1024, background: false, slash: SLASH_ON_LIGHT })
-);
-write('android-icon-background.png', 1024, plate(1024, BG));
-write(
-  'android-icon-foreground.png',
-  1024,
-  render({ size: 1024, background: false, scale: FOREGROUND_SCALE })
-);
+write('icon.png', render({ background: true }));
+write('splash-icon.png', render({ background: false }));
+write('splash-icon-light.png', render({ background: false, slash: SLASH_ON_LIGHT }));
+write('android-icon-background.png', plate(BG));
+write('android-icon-foreground.png', render({ background: false, scale: FOREGROUND_SCALE }));
 write(
   'android-icon-monochrome.png',
-  1024,
-  render({ size: 1024, background: false, monochrome: true, scale: FOREGROUND_SCALE })
+  render({ background: false, monochrome: true, scale: FOREGROUND_SCALE })
 );

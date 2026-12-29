@@ -11,23 +11,17 @@ import { supabase } from '../lib/supabase';
 import { requestFullPull } from '../lib/sync';
 import { Colors, spacing, type } from '../theme/theme';
 import { useThemedStyles } from '../theme/useTheme';
-import { Button, Field } from './ui';
+import { Button, Caption, Field } from './ui';
 
 /** Joins a partner's trip by code, pulls it down and makes it active. */
-export function JoinTripForm({
-  initialCode = '',
-  onJoined,
-}: {
-  initialCode?: string;
-  onJoined?: () => void;
-}) {
+export function JoinTripForm({ initialCode = '' }: { initialCode?: string }) {
   const db = useSQLiteContext();
   const { session, awaitingConnection } = useAuth();
   const { refresh, setActiveTrip, settings, updateSetting } = useApp();
   const { syncNow } = useSync();
   const styles = useThemedStyles(createStyles);
 
-  const [code, setCode] = useState(initialCode ? normalizeJoinCode(initialCode) : '');
+  const [code, setCode] = useState(() => normalizeJoinCode(initialCode));
   const [displayName, setDisplayName] = useState(settings.displayName);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,10 +29,8 @@ export function JoinTripForm({
   async function join() {
     setError(null);
 
-    if (!supabase) return setError('This build has no sync credentials configured.');
-    if (!session) return setError('Sign in first, then enter the code.');
-    const normalised = normalizeJoinCode(code);
-    if (!isCompleteJoinCode(normalised)) {
+    if (!supabase || !session) return;
+    if (!isCompleteJoinCode(code)) {
       return setError('Enter the eight-character code from your travel partner.');
     }
 
@@ -52,7 +44,7 @@ export function JoinTripForm({
       // The lookup runs inside a security definer function: RLS only shows you
       // trips you already belong to, so a non-member cannot find one by code.
       const { data, error: rpcError } = await supabase.rpc('join_trip_with_code', {
-        p_code: normalised,
+        p_code: code,
         p_display_name: name,
       });
 
@@ -80,7 +72,6 @@ export function JoinTripForm({
           }. Tap Sync now in Settings when you have a connection.`
         );
       }
-      onJoined?.();
       router.replace('/(tabs)');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not join the trip.');
@@ -91,6 +82,10 @@ export function JoinTripForm({
 
   return (
     <>
+      <Caption>
+        Enter the code from the person who created the trip. You need to be online.
+      </Caption>
+      <View style={{ height: spacing.lg }} />
       <Field
         label="Trip code"
         value={code}

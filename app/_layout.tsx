@@ -4,12 +4,10 @@ import { StatusBar } from 'expo-status-bar';
 import { ReactNode, Suspense } from 'react';
 import { ActivityIndicator, useColorScheme, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-url-polyfill/auto';
 import { migrateDbIfNeeded } from '../src/db/migrations';
 import { AppProvider, useApp } from '../src/hooks/useApp';
 import { AuthProvider } from '../src/hooks/useAuth';
-import { CountriesProvider } from '../src/hooks/useCountries';
 import { RatesProvider } from '../src/hooks/useRates';
 import { SyncProvider } from '../src/hooks/useSync';
 import { palettes } from '../src/theme/theme';
@@ -77,25 +75,21 @@ function Navigator() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider>
-        <Suspense fallback={<Loading />}>
-          <SQLiteProvider databaseName="travelbudget.db" onInit={migrateDbIfNeeded} useSuspense>
-            <AuthProvider>
-              <AppProvider>
-                <Themed>
-                  <CountriesProvider>
-                    <RatesProvider>
-                      <SyncProvider>
-                        <Navigator />
-                      </SyncProvider>
-                    </RatesProvider>
-                  </CountriesProvider>
-                </Themed>
-              </AppProvider>
-            </AuthProvider>
-          </SQLiteProvider>
-        </Suspense>
-      </SafeAreaProvider>
+      <Suspense fallback={<Loading />}>
+        <SQLiteProvider databaseName="travelbudget.db" onInit={migrateDbIfNeeded} useSuspense>
+          <AuthProvider>
+            <AppProvider>
+              <Themed>
+                <RatesProvider>
+                  <SyncProvider>
+                    <Navigator />
+                  </SyncProvider>
+                </RatesProvider>
+              </Themed>
+            </AppProvider>
+          </AuthProvider>
+        </SQLiteProvider>
+      </Suspense>
     </GestureHandlerRootView>
   );
 }

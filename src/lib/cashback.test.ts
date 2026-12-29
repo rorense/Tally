@@ -361,8 +361,8 @@ test('a legacy card claim with no status comes off the spend', () => {
 });
 
 test('CASHBACK_CLAIMS_SQL yields the claims cashbackClaims does', () => {
-  // The Cashback tab's tiles and category panel are built on this query; its
-  // list is built on cashbackClaims.
+  // Home's cashback rows are built on this query; the Cashback tab is built on
+  // cashbackClaims.
   const db = openDb();
   const rows = db.prepare(CASHBACK_CLAIMS_SQL).all(TRIP, TRIP) as {
     id: string;

@@ -60,11 +60,9 @@ export interface CashbackClaim {
 /**
  * Every claim on a purchase, at most one per scheme.
  *
- * Reads both the current shape and the old one, where a card claim was written
- * into the `shopback_*` columns with `shopback_type = 'card'`. That shape is
- * not just history: a partner phone on an older build still writes it, and the
- * migration deliberately leaves the server's copy of pre-existing rows alone,
- * so it keeps arriving. Either way it comes back out as a card claim.
+ * Also reads the legacy shape, a card claim in the `shopback_*` columns with
+ * `shopback_type = 'card'`: a partner phone on an older build still writes it,
+ * and the migration left the server's copy of old rows alone.
  */
 export function cashbackClaims(e: CashbackRow): CashbackClaim[] {
   const claims: CashbackClaim[] = [];
@@ -221,15 +219,15 @@ export const NET_NZD_SQL = `(amount_nzd
 
 /**
  * `cashbackClaims` for every live expense on a trip, one row per claim:
- * `id`, `category`, `source`, `status`, `nzd`. Binds the trip id twice.
+ * `id`, `source`, `status`, `nzd`. Binds the trip id twice.
  */
 export const CASHBACK_CLAIMS_SQL = `
-  SELECT id, category, 'shopback' AS source,
+  SELECT id, 'shopback' AS source,
          ${SHOPBACK_STATUS_SQL} AS status, ${SHOPBACK_NZD_SQL} AS nzd
   FROM expenses
   WHERE trip_id = ? AND deleted_at IS NULL AND ${HAS_SHOPBACK_CLAIM_SQL}
   UNION ALL
-  SELECT id, category, 'card' AS source,
+  SELECT id, 'card' AS source,
          ${CARD_STATUS_SQL} AS status, ${CARD_NZD_SQL} AS nzd
   FROM expenses
   WHERE trip_id = ? AND deleted_at IS NULL AND ${HAS_CARD_CLAIM_SQL}`;

@@ -1,7 +1,6 @@
-/**
- * Seed rows for the `countries` table, inserted once by migration 1. Changing one
- * here does not reach installed phones; that needs a new migration.
- */
+import type { Country } from './types';
+
+/** The app's country list. Migration 1 also copies it into a table nothing reads now. */
 export const COUNTRY_SEED: { code: string; name: string; currency: string }[] = [
   { code: 'AT', name: 'Austria', currency: 'EUR' },
   { code: 'BE', name: 'Belgium', currency: 'EUR' },
@@ -43,3 +42,15 @@ export const COUNTRY_SEED: { code: string; name: string; currency: string }[] = 
   { code: 'AE', name: 'United Arab Emirates', currency: 'AED' },
   { code: 'US', name: 'United States', currency: 'USD' },
 ];
+
+export const COUNTRIES: Country[] = COUNTRY_SEED.map(({ code, name, currency }) => ({
+  country_code: code,
+  name,
+  currency_code: currency,
+})).sort((a, b) => (a.name < b.name ? -1 : 1));
+
+const byCode = new Map(COUNTRIES.map((c) => [c.country_code, c]));
+
+export function countryFor(code: string | null | undefined): Country | null {
+  return (code && byCode.get(code)) || null;
+}

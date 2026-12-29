@@ -14,16 +14,12 @@ import { Colors, motion, radius } from '../theme/theme';
 import { useThemedStyles } from '../theme/useTheme';
 
 /**
- * A sheet that rises from the bottom of the screen over a dimmed backdrop.
+ * Animated by hand because `animationType="slide"` moves the whole modal and
+ * drags the backdrop up as a black rectangle. The native driver keeps the exit
+ * smooth while the caller re-renders.
  *
- * The animation is done by hand rather than with `animationType="slide"`,
- * which translates the whole modal — backdrop included — and so drags the dim
- * up the screen as a visible black rectangle. Here the backdrop fades while
- * only the sheet slides, both on the native driver, so a caller re-rendering
- * the screen behind the sheet cannot stutter the dismissal.
- *
- * `visible` is the caller's intent; the sheet stays mounted past it for as
- * long as the exit takes. Pass padding and any height cap through `style`.
+ * `visible` is the caller's intent; the sheet stays mounted until its exit
+ * finishes.
  */
 export function BottomSheet({
   visible,

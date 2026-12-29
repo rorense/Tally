@@ -101,6 +101,8 @@ test('parseAmount handles European and US thousand separators', () => {
   assert.equal(parseAmount('1,234'), 1234);
   assert.equal(parseAmount('1.234.567'), 1234567);
   assert.equal(parseAmount('-12,50'), -12.5);
+  assert.equal(parseAmount('1,23,456'), 123456);
+  assert.equal(parseAmount('1.23.456'), 123456);
 });
 
 test('parseAmount does not read a leading zero as a thousands group', () => {
@@ -110,6 +112,7 @@ test('parseAmount does not read a leading zero as a thousands group', () => {
   assert.equal(parseAmount('0.500'), 0.5);
   assert.equal(parseAmount('0,750'), 0.75);
   assert.equal(parseAmount('.500'), 0.5);
+  assert.equal(parseAmount('-0.005'), -0.005);
   // The genuine thousands cases still read as thousands.
   assert.equal(parseAmount('1.500'), 1500);
   assert.equal(parseAmount('12,500'), 12500);

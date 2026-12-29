@@ -47,15 +47,13 @@ export function BrandHeaderTitle({ section }: { section?: string }) {
   const styles = useThemedStyles(createStyles);
 
   return (
-    <View style={styles.wrap} accessibilityRole="header">
-      <View style={styles.row}>
-        <View style={styles.markWell}>
-          <TallyMark size={18} />
-        </View>
-        <View style={styles.textCol}>
-          <Text style={styles.brand}>Tally</Text>
-          {section ? <Text style={styles.section}>{section}</Text> : null}
-        </View>
+    <View style={styles.row} accessibilityRole="header">
+      <View style={styles.markWell}>
+        <TallyMark size={18} />
+      </View>
+      <View style={styles.textCol}>
+        <Text style={styles.brand}>Tally</Text>
+        {section ? <Text style={styles.section}>{section}</Text> : null}
       </View>
     </View>
   );
@@ -63,15 +61,11 @@ export function BrandHeaderTitle({ section }: { section?: string }) {
 
 const createStyles = (c: Colors) =>
   StyleSheet.create({
-    wrap: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      maxWidth: 220,
-    },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.sm,
+      maxWidth: 220,
     },
     markWell: {
       width: 34,
